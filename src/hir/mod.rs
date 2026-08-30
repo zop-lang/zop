@@ -3,11 +3,13 @@
 
 //! Typed high-level intermediate representation.
 //!
-//! The frontend produces this form. Target-independent lowering consumes it.
+//! The frontend constructs and verifies this form before lowering consumes it.
 
 mod types;
+mod verify;
 
 pub use types::{
     BinaryOperator, Block, CallArgument, Expression, ExpressionKind, Function, FunctionId,
     FunctionKind, LocalId, Module, Parameter, ParameterId, ParameterMode, Type, UnaryOperator,
 };
+pub use verify::verify;

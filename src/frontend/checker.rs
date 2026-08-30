@@ -11,6 +11,7 @@
 //! 2. Resolve every signature without inspecting function bodies.
 //! 3. Mark recursive call-graph components and require explicit result types.
 //! 4. Check each body against its resolved signature and emit typed HIR.
+//! 5. Verify the complete HIR module before it escapes the frontend.
 
 use std::collections::{HashMap, HashSet};
 
@@ -31,7 +32,9 @@ use super::function::FunctionContext;
 /// compiler phase rejects the source.
 pub fn analyze(source: &str) -> Result<hir::Module, Diagnostics> {
     let syntax = parse(source)?;
-    Checker::new(&syntax).check()
+    let module = Checker::new(&syntax).check()?;
+    hir::verify(&module)?;
+    Ok(module)
 }
 
 /// Resolved callable interface available before any body is checked.

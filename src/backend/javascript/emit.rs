@@ -17,5 +17,6 @@ use super::{lower, printer};
 /// Returns a lowering diagnostic when HIR requires a device target or a value
 /// representation without exact JavaScript semantics.
 pub fn javascript_text(module: &hir::Module) -> Result<String, Diagnostics> {
+    hir::verify(module)?;
     lower::lower(module).map(|module| printer::print(&module))
 }

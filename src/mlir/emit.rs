@@ -45,6 +45,7 @@ pub(crate) fn with_verified_module<T>(
     hir: &hir::Module,
     compile: impl for<'context> FnOnce(&Module<'context>) -> BackendResult<T>,
 ) -> BackendResult<T> {
+    hir::verify(hir)?;
     let registry = DialectRegistry::new();
     register_all_dialects(&registry);
     let context = Context::new();

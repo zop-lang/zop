@@ -16,6 +16,8 @@ declared stable; before 1.0, each release documents its compatibility boundary.
   execution and object emission, and deterministic ECMAScript subset.
 - Make MLIR a first-class compiler layer with verifier-gated canonicalization
   and common-subexpression elimination before backend translation.
+- Reject malformed function and parameter tables through one typed HIR
+  verifier before MLIR or JavaScript lowering.
 - Reserve `0.0.x` for internal checkpoints and require an installable, usable
   scalar language before the first public `0.1.0` binary release.
 - Add executable affine and composed Layout evaluation and slicing semantics.
