@@ -10,6 +10,14 @@ that milestone, its gate checklist, and all attached work are closed. The
 [GitHub roadmap](https://github.com/orgs/zop-lang/projects/1) is the public
 execution view of this file.
 
+## Bootstrap priorities
+
+Start with the [experimental self-hosted compiler](self-hosting.md).
+Build new language features in Zop and exercise them in compiler builds
+and end-to-end programs. Tensor, device, browser and package work can
+proceed independently. The versioned self-hosting gates below apply to
+the full production compiler.
+
 ## Development readiness
 
 No open language decision blocks the Rust bootstrap, complete frontend phases,

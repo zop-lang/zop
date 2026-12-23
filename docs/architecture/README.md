@@ -10,8 +10,8 @@ ahead-of-time (AOT) artifacts.
 > object emission for `i64` scalar host functions. It also emits deterministic
 > ECMAScript modules for a restricted scalar subset. Browser objects, tensor
 > lowering, the reference interpreter, ownership, effects, graphics processing
-> unit (GPU) code generation, and self-hosting remain design contracts rather
-> than implemented claims.
+> unit (GPU) code generation and production cutover remain open. A separate
+> [experimental compiler](self-hosting.md) self-hosts through MLIR and Cranelift.
 
 ## Compilation pipeline
 

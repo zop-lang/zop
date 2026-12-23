@@ -7,6 +7,8 @@
 //! rendered once at the process boundary and never retried through another
 //! backend.
 
+mod seed;
+
 use std::{env, fs, process::ExitCode};
 
 use zop::{backend, diagnostic::Diagnostics, frontend::analyze};
@@ -39,7 +41,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    match parse_command().and_then(run) {
+    match dispatch() {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("{message}");
@@ -48,18 +50,22 @@ fn main() -> ExitCode {
     }
 }
 
-fn parse_command() -> Result<Command, String> {
+fn dispatch() -> Result<(), String> {
     let arguments = env::args().skip(1).collect::<Vec<_>>();
     match arguments.as_slice() {
-        [command, source, output] if command == "javascript" => {
-            Ok(Command::JavaScript { source: source.clone(), output: output.clone() })
+        [command] if command == "seed" => {
+            print!("{}", seed::emit()?);
+            Ok(())
         }
-        [command, source] if command == "mlir" => Ok(Command::Mlir { source: source.clone() }),
+        [command, source, output] if command == "javascript" => {
+            run(Command::JavaScript { source: source.clone(), output: output.clone() })
+        }
+        [command, source] if command == "mlir" => run(Command::Mlir { source: source.clone() }),
         [command, source, output] if command == "object" => {
-            Ok(Command::Object { source: source.clone(), output: output.clone() })
+            run(Command::Object { source: source.clone(), output: output.clone() })
         }
         _ => Err(
-            "usage: zop javascript <source> <output>\n       zop mlir <source>\n       zop object <source> <output>"
+            "usage: zop seed\n       zop javascript <source> <output>\n       zop mlir <source>\n       zop object <source> <output>"
                 .into(),
         ),
     }

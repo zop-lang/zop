@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Copyright (c) 2024 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euo pipefail
+
+dir=$(cd "$(dirname "$0")" && pwd)
+case "$#:${1-}" in
+    2:emit-mlir) exec "$dir/zopc" < "$2" ;;
+    2:run) ;;
+    4:build) [[ $3 == -o ]] || { echo "expected -o <executable>" >&2; exit 2; } ;;
+    *) echo "usage: zop run <source> | build <source> -o <executable> | emit-mlir <source>" >&2; exit 2 ;;
+esac
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+"$dir/zopc" < "$2" > "$tmp/program.mlir"
+"$dir/zop-codegen" < "$tmp/program.mlir" > "$tmp/program.o"
+clang "$tmp/program.o" "$dir/runtime.o" -o "$tmp/program"
+if [[ $1 == build ]]; then
+    mv "$tmp/program" "$4"
+else
+    "$tmp/program"
+fi

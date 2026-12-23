@@ -277,6 +277,10 @@ fn collect_expression_callees(
                 collect_expression_callees(&argument.value, functions, callees);
             }
         }
+        syntax::ExpressionKind::While { condition, body } => {
+            collect_expression_callees(condition, functions, callees);
+            collect_callees(body, functions, callees);
+        }
         syntax::ExpressionKind::If { condition, then_block, else_block } => {
             collect_expression_callees(condition, functions, callees);
             collect_callees(then_block, functions, callees);

@@ -6,6 +6,10 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Build the experimental compiler in Zop through MLIR and Cranelift. Verify
+  matching MLIR, native objects and executables before installation.
+- Load only the arithmetic and function dialects for scalar MLIR modules.
+
 - Set the unreleased bootstrap package version to `0.0.1` and license
   project-owned work under Apache-2.0.
 - Bootstrap the Rust stage-0 frontend, typed HIR, MLIR verification, Cranelift

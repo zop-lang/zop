@@ -34,6 +34,10 @@ impl Parser<'_, '_> {
 
     fn parse_binary(&mut self, minimum: u8, allow_command_call: bool) -> Option<Expression> {
         let mut left = self.parse_prefix()?;
+        // The block consumed its newline and dedent. The next token starts a new statement.
+        if matches!(left.kind, ExpressionKind::If { .. } | ExpressionKind::While { .. }) {
+            return Some(left);
+        }
         left = self.parse_postfix(left)?;
 
         if allow_command_call && self.argument_starts_here() {
@@ -63,6 +67,14 @@ impl Parser<'_, '_> {
             TokenKind::Fail => self.parse_fail(),
             TokenKind::Try => self.parse_try(),
             TokenKind::If => self.parse_if(),
+            TokenKind::While => {
+                let start = self.bump().span.start;
+                let condition = Box::new(self.parse_expression()?);
+                self.expect(TokenKind::Newline, "P0011", "expected a newline after the condition")?;
+                let body = self.parse_block()?;
+                let span = Span::new(start, body.span.end);
+                Some(Expression::new(ExpressionKind::While { condition, body }, span))
+            }
             TokenKind::Plus | TokenKind::Minus | TokenKind::Not => self.parse_unary(),
             _ => self.parse_primary(),
         }

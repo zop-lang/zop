@@ -1,18 +1,91 @@
 # Self-hosting
 
-Self-hosting begins when Zop is stable enough to implement its compiler
-without redesigning the language or compiler architecture. It is evidence of
-maturity, not a way to discover missing semantics.
+## Experimental compiler
 
-The gate treats typed high-level intermediate representation (HIR) and the
-runtime application binary interface (ABI) as versioned contracts.
-It requires both just-in-time (JIT) and ahead-of-time (AOT) compilation.
-The [roadmap](roadmap.md) schedules the gate at 0.7.0, the bootstrap proof at
-0.8.0, and compatibility freeze at 0.9.0.
+[compiler.zop](../../bootstrap/compiler.zop) compiles its own source.
+It tokenizes input, checks names and types, and emits a textual MLIR module.
+[zop-codegen](../../src/bin/zop-codegen.rs) parses and verifies that module
+with MLIR, then uses Cranelift to emit a native object. The
+[driver](../../bootstrap/zop) links the object with the
+[bootstrap runtime](../../bootstrap/zop.h) through Clang.
+
+The initial build runs `zop seed`. The Rust parser reads the embedded
+compiler source and emits C for this one trusted program. Clang builds
+stage 1. Every stage from there emits MLIR. The Rust seed does not run
+when the installed compiler builds a user program.
+
+[tools/bootstrap.sh](../../tools/bootstrap.sh) compiles the same Zop file
+with stage 1 to produce stage 2, then with stage 2 to produce stage 3.
+It compares the MLIR, object files, executables and a further translation
+by stage 3 before installation. These comparisons prove that rebuilding
+stops changing the compiler on this host. They cannot detect a mistake
+shared by every stage.
+
+```sh
+tools/bootstrap.sh
+.zop/zop run examples/fibonacci.zop
+.zop/zop emit-mlir examples/fibonacci.zop
+cargo test --locked --test bootstrap_tests
+```
+
+After editing the Zop source, run `tools/bootstrap.sh .zop --from .zop`.
+This uses the installed frontend and code generator plus the system
+C compiler and linker. It needs no Rust toolchain. Run the initial build
+again to pick up Rust changes. Add a language feature before using it in
+the compiler. Keep the seed building the checked-in source until a
+replacement bootstrap root is pinned.
+
+### Native boundary
+
+The frontend uses `func` for signatures and calls, `arith` for scalar
+operations, and `cf` for branches and assertions. Each mutable local has
+a rank-zero `memref<i64>` slot. The translator maps slots to Cranelift
+variables and seals blocks after translating all back edges. Cranelift
+then resolves the values that reach each join.
+
+All calls use one 64-bit word per argument and zero or one result.
+Predicates widen from `i1` to a word before crossing a call boundary.
+Strings, mutable cells and scoped maps use process-lifetime handles.
+The LLVM dialect describes constant byte strings and their addresses.
+Cranelift places those bytes in the object and resolves the addresses.
+
+The internal `zop.checked` attribute selects trapping addition,
+subtraction and multiplication. Keep it intact when passing the emitted
+module to `zop-codegen`. Generic optimization passes can lose this
+information. The code generator accepts the bootstrap emitter's subset,
+with no promise of support for arbitrary third-party MLIR.
+
+### Current subset
+
+A program has one `fn main -> i64`. Its result is the exit status from 0
+through 255. Use `write` and `number` for output. Input and output are
+buffered, and allocated storage lasts for the process. The compiler
+supports typed parameters and results, inferred locals, assignment,
+forward calls, recursion, `if`/`else`, `while`, short-circuit booleans,
+explicit returns and final value expressions. Use spaces for indentation
+and one statement per line.
+
+`i64` arithmetic includes `+`, `-`, `*`, `//` and `%`. The last two
+operators round the quotient down and give a nonzero remainder the
+divisor's sign. Overflow and invalid division trap at runtime. Compile-time
+trap diagnostics remain open. The Rust native backend still has the
+[numeric limitations](numerics.md) of its own bootstrap.
+
+The bootstrap types `str`, `Cell` and `Map` and the functions listed in
+`builtins` are a temporary runtime interface. The compiler accepts ASCII
+identifiers and byte strings, limits expression nesting to 128 levels and
+indentation to 256 spaces. It does not implement the full type system,
+modules or ownership. The native code generator remains a Rust binary.
+
+## Production self-hosting
+
+The release roadmap keeps its production checks. The 0.7.0 audit covers
+stability, the 0.8.0 proof covers the full compiler and standard library,
+and the 0.9.0 cutover requires parity on all supported hosts.
 
 ## Entry gate
 
-Every gate must pass before work starts on a compiler written in Zop.
+Every gate must pass before the production bootstrap proof begins.
 
 **Language.** The core specification has no open decisions about syntax,
 types, numeric semantics, compile-time evaluation, memory, errors, modules,
@@ -42,8 +115,7 @@ remains auditable without network access.
 **Performance.** Compiling the compiler fits published time and memory budgets
 on a supported development machine.
 
-Passing most gates does not open the milestone. Any failed gate keeps
-self-hosting closed.
+Any failed gate blocks production cutover.
 
 ## Bootstrap proof
 

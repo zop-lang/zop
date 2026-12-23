@@ -210,6 +210,9 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             match self.parse_expression() {
                 Some(expression) => {
                     expressions.push(expression);
+                    if self.previous().kind == TokenKind::Dedent {
+                        continue;
+                    }
                     if !matches!(
                         self.current().kind,
                         TokenKind::Newline | TokenKind::Dedent | TokenKind::Eof
