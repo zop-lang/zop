@@ -17,9 +17,11 @@ fn emit text: str
 fn reserve frame: Frame, name: str
     if size(lookup(frame.slots, name)) == 0
         offset = get(frame.count) * 8
+
         # A scaled 12-bit stack offset addresses 4096 word-sized slots.
         if offset >= 32768
             error "arm64 frame exceeds 4096 slots", offset
+
         put frame.slots, name, number(offset)
         set frame.count, get(frame.count) + 1
 
@@ -27,6 +29,7 @@ fn location frame: Frame, name: str -> str
     offset = lookup frame.slots, name
     if size(offset) == 0
         error join("unknown arm64 value ", name), 0
+
     return join ", [sp, #", join(offset, "]")
 
 fn load frame: Frame, name: str, reg: str
@@ -38,10 +41,12 @@ fn save frame: Frame, name: str, reg: str
 fn argument i: i64 -> str
     if i >= 8
         error "arm64 requires at most eight arguments", i
+
     return join "x", number(i)
 
 fn immediate reg: str, n: i64
     emit join("    movz ", join(reg, join(", #", number(n % 65536))))
+
     shift = 16
     n = n // 65536
     while shift < 64 and n != 0
@@ -53,12 +58,14 @@ fn immediate reg: str, n: i64
 fn target label: str -> str
     if size(label) < 2 or byte(label, 0) != 94
         error "expected a block label", 0
+
     return join "L", slice(label, 1, size(label))
 
 fn string_data dest: str, token: str
     # Use numeric bytes so quoting and escapes are owned by Zop alone.
     text = string_value token
     name = join "Lstr", slice(dest, 1, size(dest))
+
     emit ".section __TEXT,__const"
     emit join(name, ":")
     write "    .byte "
@@ -68,6 +75,7 @@ fn string_data dest: str, token: str
         write ","
         i = i + 1
     emit "0"
+
     emit ".text"
     emit join("    adrp x0, ", join(name, "@PAGE"))
     emit join("    add x0, x0, ", join(name, "@PAGEOFF"))
@@ -86,6 +94,7 @@ fn condition op: str -> str
         return "gt"
     if same op, "GreaterEqual"
         return "ge"
+
     error join("unknown arm64 operation ", op), 0
     return ""
 
@@ -97,11 +106,13 @@ fn divide op: str
     emit "    cmp x0, x9"
     emit "    ccmn x1, #1, #0, eq"
     emit "    b.eq Ltrap"
+
     emit "    sdiv x9, x0, x1"
     emit "    msub x10, x9, x1, x0"
     emit "    eor x11, x0, x1"
     emit "    cmp x11, #0"
     emit "    ccmp x10, #0, #4, mi"
+
     if same op, "FloorDivide"
         emit "    cset x11, ne"
         emit "    sub x0, x9, x11"
@@ -114,19 +125,23 @@ fn binary op: str
         emit "    adds x0, x0, x1"
         emit "    b.vs Ltrap"
         return
+
     if same op, "CheckedSubtract"
         emit "    subs x0, x0, x1"
         emit "    b.vs Ltrap"
         return
+
     if same op, "CheckedMultiply"
         emit "    smulh x9, x0, x1"
         emit "    mul x0, x0, x1"
         emit "    cmp x9, x0, asr #63"
         emit "    b.ne Ltrap"
         return
+
     if same(op, "FloorDivide") or same(op, "FloorModulo")
         divide op
         return
+
     emit "    cmp x0, x1"
     emit join("    cset x0, ", condition(op))
 
@@ -136,9 +151,11 @@ fn record s: str, p: Cell, frame: Frame, dest: str
     while not end(s, p)
         word s, p
         count = count + 1
+
     immediate "x0", count
     emit "    bl _zop_record"
     save frame, dest, "x0"
+
     set p, begin
     i = 0
     while i < count
@@ -152,9 +169,11 @@ fn value s: str, p: Cell, frame: Frame, op: str, dest: str
     if same op, "String"
         string_data dest, line(s, p)
         return
+
     if same op, "Store"
         load frame, word(s, p), "x0"
         return
+
     if same(op, "Not") or same(op, "CheckedNegate")
         load frame, word(s, p), "x0"
         if same op, "Not"
@@ -163,20 +182,24 @@ fn value s: str, p: Cell, frame: Frame, op: str, dest: str
             emit "    negs x0, x0"
             emit "    b.vs Ltrap"
         return
+
     ty = word s, p
     a = word s, p
     if same op, "Const"
         immediate "x0", decimal(a)
         return
+
     if same op, "Call"
         i = 0
         while not end(s, p)
             load frame, word(s, p), argument(i)
             i = i + 1
+
         emit join("    bl _", a)
         if same ty, "v"
             emit "    mov x0, #0"
         return
+
     load frame, a, "x0"
     if same op, "Read"
         return
@@ -184,23 +207,27 @@ fn value s: str, p: Cell, frame: Frame, op: str, dest: str
         immediate "x1", decimal(word(s, p))
         emit "    bl _zop_field"
         return
+
     load frame, word(s, p), "x1"
     binary op
 
 fn instruction s: str, p: Cell, frame: Frame
     op = word s, p
     dest = word s, p
+
     if same op, "Label"
         emit join(target(dest), ":")
         return
     if same op, "Jump"
         emit join("    b ", target(dest))
         return
+
     if same op, "Branch"
         load frame, dest, "x0"
         emit join("    cbnz x0, ", target(word(s, p)))
         emit join("    b ", target(word(s, p)))
         return
+
     if same op, "Return"
         if size(dest) > 0
             load frame, dest, "x0"
@@ -208,9 +235,11 @@ fn instruction s: str, p: Cell, frame: Frame
         emit "    ldp x29, x30, [sp], #16"
         emit "    ret"
         return
+
     if same op, "Record"
         record s, p, frame, dest
         return
+
     value s, p, frame, op, dest
     save frame, dest, "x0"
 
@@ -219,6 +248,7 @@ fn instruction s: str, p: Cell, frame: Frame
 fn function s: str, p: Cell
     if not same(word(s, p), "Function")
         error "expected Function", get(p)
+
     name = word s, p
     word s, p
     args = get p
@@ -226,6 +256,7 @@ fn function s: str, p: Cell
     while not end(s, p)
         reserve frame, word(s, p)
     set p, get(p) + 1
+
     last = get p
     while last < size(s) and not same(word(s, p), "Function")
         dest = word s, p
@@ -234,16 +265,19 @@ fn function s: str, p: Cell
         line s, p
         set p, get(p) + 1
         last = get p
+
     emit ".p2align 2"
     # Runtime internals must not interpose on system library symbols.
     if size(name) < 3 or not same(slice(name, 0, 3), "rt_")
         emit join(".globl _", name)
     emit join("_", join(name, ":"))
+
     emit "    stp x29, x30, [sp, #-16]!"
     emit "    mov x29, sp"
     if same name, "main"
         # Darwin passes argc as a 32-bit int.
         emit "    uxtw x0, w0"
+
     bytes = ((get(frame.count) + 1) // 2) * 16
     # Probe each 4 KiB step before spilling. A single large subtraction
     # could jump over the thread's guard page.
@@ -253,12 +287,14 @@ fn function s: str, p: Cell
         bytes = bytes - 4096
     if bytes > 0
         emit join("    sub sp, sp, #", number(bytes))
+
     set p, args
     i = 0
     while not end(s, p)
         save frame, word(s, p), argument(i)
         i = i + 1
     set p, get(p) + 1
+
     while get(p) < last
         instruction s, p, frame
         if not end(s, p)
@@ -273,21 +309,27 @@ fn runtime_operations
     emit "    adrp x0, Lstate@PAGE"
     emit "    add x0, x0, Lstate@PAGEOFF"
     emit "    ret"
+
     emit "_rt_word:"
     emit "    ldr x0, [x0]"
     emit "    ret"
+
     emit "_rt_store:"
     emit "    str x1, [x0]"
     emit "    ret"
+
     emit "_rt_byte:"
     emit "    ldrb w0, [x0]"
     emit "    ret"
+
     emit "_rt_store_byte:"
     emit "    strb w1, [x0]"
     emit "    ret"
+
     emit "_rt_pointer:"
     emit "_rt_string:"
     emit "    ret"
+
     emit "_rt_errno:"
     emit "    stp x29, x30, [sp, #-16]!"
     emit "    mov x29, sp"
@@ -299,11 +341,15 @@ fn runtime_operations
 fn main -> i64
     s = input()
     p = cell 0
+
     emit ".text"
     if same option(), "--runtime"
         runtime_operations()
+
     while get(p) < size(s)
         function s, p
+
     emit "Ltrap:"
     emit "    brk #1"
+
     return 0

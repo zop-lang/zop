@@ -12,7 +12,8 @@ local function check(client)
     assert(not root:has_error(), path)
     if path == "examples/fibonacci.zop" then
       -- Both recursive calls must be operands of +, even though light calls take full expressions.
-      local sum = root:named_descendant_for_range(3, 4, 3, 27)
+      local body = root:named_child(0):field("body")[1]
+      local sum = body:named_child(body:named_child_count() - 1)
       assert(sum:type() == "binary_expression")
       assert(sum:named_child(0):type() == "call" and sum:named_child(1):type() == "call")
     end

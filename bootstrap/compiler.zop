@@ -35,14 +35,17 @@ fn operation token: str, pos: i64 -> BinaryOp
         return BinaryOp.CheckedSubtract
     if same token, "*"
         return BinaryOp.CheckedMultiply
+
     if same token, "//"
         return BinaryOp.FloorDivide
     if same token, "%"
         return BinaryOp.FloorModulo
+
     if same token, "=="
         return BinaryOp.Equal
     if same token, "!="
         return BinaryOp.NotEqual
+
     if same token, "<"
         return BinaryOp.Less
     if same token, "<="
@@ -51,12 +54,14 @@ fn operation token: str, pos: i64 -> BinaryOp
         return BinaryOp.Greater
     if same token, ">="
         return BinaryOp.GreaterEqual
+
     error "unknown binary operator", pos
     return BinaryOp.Equal
 
 fn numeric op: BinaryOp -> bool
     if op == BinaryOp.CheckedAdd or op == BinaryOp.CheckedSubtract or op == BinaryOp.CheckedMultiply
         return true
+
     return op == BinaryOp.FloorDivide or op == BinaryOp.FloorModulo
 
 fn check_binary env: Map, pos: i64, op: BinaryOp, left: Value, right: Value -> Binary
@@ -65,11 +70,14 @@ fn check_binary env: Map, pos: i64, op: BinaryOp, left: Value, right: Value -> B
         t = left.ty
         if same(t, "b") or (at(t, 0) == 64 and not same(lookup(env, join("type:", typename(t))), "record"))
             operand = t
+
     require left.ty, operand, pos
     require right.ty, operand, pos
+
     result = "b"
     if numeric op
         result = "i"
+
     return Binary op, left, right, Value(ValueId(pos), result)
 
 fn register value: Value -> str
@@ -81,6 +89,7 @@ fn register value: Value -> str
 fn at s: str, i: i64 -> i64
     if i >= size(s)
         return -1
+
     return byte s, i
 
 fn digit c: i64 -> bool
@@ -92,46 +101,56 @@ fn letter c: i64 -> bool
 fn skip s: str, i: i64 -> i64
     while at(s, i) == 32 or at(s, i) == 13
         i = i + 1
+
     if at(s, i) == 35
         while i < size(s) and byte(s, i) != 10
             i = i + 1
+
     return i
 
 fn next_line s: str, p: Cell
     i = skip s, get(p)
     while at(s, i) == 10
         i = skip s, i + 1
+
     set p, i
 
 fn indent s: str, p: Cell -> i64
     i = get p
     if i == size(s)
         return -1
+
     while i > 0 and byte(s, i - 1) == 32
         i = i - 1
+
     return get(p) - i
 
 fn token_end s: str, start: i64 -> i64
     c = at s, start
     if c == -1
         return start
+
     i = start + 1
     if letter c
         while letter(at(s, i)) or digit(at(s, i))
             i = i + 1
+
     if digit c
         while digit at(s, i)
             i = i + 1
+
     if (c == 60 or c == 62 or c == 61 or c == 33) and at(s, i) == 61
         return i + 1
     if c == 47 and at(s, i) == 47
         return i + 1
     if c == 45 and at(s, i) == 62
         return i + 1
+
     if c == 34
         while at(s, i) != 34
             if at(s, i) < 32
                 error "invalid string literal", start
+
             if at(s, i) == 92
                 i = i + 1
                 ch = at s, i
@@ -139,6 +158,7 @@ fn token_end s: str, start: i64 -> i64
                     error "invalid escape", i
             i = i + 1
         return i + 1
+
     return i
 
 fn peek s: str, p: Cell -> str
@@ -149,6 +169,7 @@ fn take s: str, p: Cell -> str
     token = peek s, p
     if size(token) == 0
         error "unexpected end of file", get(p)
+
     set p, skip(s, get(p) + size(token))
     return token
 
@@ -156,6 +177,7 @@ fn accept s: str, p: Cell, word: str -> bool
     if same peek(s, p), word
         take s, p
         return true
+
     return false
 
 fn expect s: str, p: Cell, word: str
@@ -165,6 +187,7 @@ fn expect s: str, p: Cell, word: str
 fn end_line s: str, p: Cell
     if get(p) < size(s) and at(s, get(p)) != 10
         error "expected end of line", get(p)
+
     next_line s, p
 
 fn reserved name: str -> bool
@@ -174,19 +197,23 @@ fn reserved name: str -> bool
         return true
     if same(name, "fn") or same(name, "kn") or same(name, "mut") or same(name, "give")
         return true
+
     if same(name, "if") or same(name, "else") or same(name, "while") or same(name, "return")
         return true
     if same(name, "for") or same(name, "in") or same(name, "on") or same(name, "and") or same(name, "or")
         return true
+
     if same(name, "true") or same(name, "false") or same(name, "not")
         return true
     if same(name, "try") or same(name, "to") or same(name, "catch") or same(name, "fail") or same(name, "fails") or same(name, "with")
         return true
+
     return same(name, "i64") or same(name, "str") or same(name, "bool") or same(name, "Cell") or same(name, "Map") or same(name, "Io")
 
 fn identifier s: str, p: Cell -> str
     if not letter(at(s, get(p))) or reserved(peek(s, p))
         error "expected identifier", get(p)
+
     return take s, p
 
 # Result and parameter types retain their nominal identities even when
@@ -194,6 +221,7 @@ fn identifier s: str, p: Cell -> str
 fn result_type t: str -> str
     if same t, "v"
         return "()"
+
     return "i64"
 
 fn argument name: str, index: i64 -> str
@@ -202,6 +230,7 @@ fn argument name: str, index: i64 -> str
 fn builtin env: Map, name: str, sig: str
     result = slice sig, 0, 1
     put env, name, result
+
     args = ""
     i = 1
     while i < size(sig)
@@ -210,6 +239,7 @@ fn builtin env: Map, name: str, sig: str
             args = join args, ", "
         args = join args, "i64"
         i = i + 1
+
     mlir cat("  func.func private @", name, "(")
     mlir cat(args, ") -> ", result_type(result))
     mlir "\n"
@@ -222,16 +252,19 @@ fn runtime -> bool
 fn symbol name: str -> str
     if runtime()
         return name
+
     return join "z_", name
 
 fn runtime_builtins -> Map
     env = table()
+
     if same option(), "--driver"
         # The trusted driver defines z_main alongside the runtime. Ordinary
         # source has no binding for any file or process primitive.
         builtin env, "_NSGetArgv", "i"
         builtin env, "_NSGetEnviron", "i"
         builtin env, "_NSGetExecutablePath", "iii"
+
         builtin env, "realpath", "iii"
         builtin env, "mkdtemp", "ii"
         builtin env, "mkdir", "iii"
@@ -241,15 +274,18 @@ fn runtime_builtins -> Map
         builtin env, "rename", "iii"
         builtin env, "open", "iii"
         builtin env, "close", "ii"
+
         builtin env, "posix_spawn_file_actions_init", "ii"
         builtin env, "posix_spawn_file_actions_addopen", "iiiiii"
         builtin env, "posix_spawn_file_actions_destroy", "ii"
         builtin env, "posix_spawn", "iiiiiii"
         builtin env, "waitpid", "iiii"
+
         builtin env, "getrlimit", "iii"
         builtin env, "setrlimit", "iii"
     else
         builtin env, "z_main", "i"
+
     builtin env, "rt_state", "i"
     builtin env, "rt_word", "ii"
     builtin env, "rt_store", "vii"
@@ -258,6 +294,7 @@ fn runtime_builtins -> Map
     builtin env, "rt_pointer", "is"
     builtin env, "rt_string", "si"
     builtin env, "rt_errno", "i"
+
     builtin env, "calloc", "iii"
     builtin env, "realloc", "iii"
     builtin env, "memcpy", "iiii"
@@ -266,48 +303,58 @@ fn runtime_builtins -> Map
     builtin env, "read", "iiii"
     builtin env, "write", "iiii"
     builtin env, "exit", "vi"
+
     return env
 
 fn builtins -> Map
     if runtime()
         return runtime_builtins()
+
     env = table()
     builtin env, "z_option", "s"
     builtin env, "z_input", "s"
     builtin env, "z_write", "vs"
     builtin env, "z_error", "vsi"
+
     builtin env, "z_number", "si"
     builtin env, "z_size", "is"
     builtin env, "z_byte", "isi"
     builtin env, "z_slice", "ssii"
     builtin env, "z_join", "sss"
     builtin env, "z_same", "bss"
+
     builtin env, "z_cell", "ci"
     builtin env, "z_get", "ic"
     builtin env, "z_set", "vci"
+
     builtin env, "z_table", "m"
     builtin env, "z_scope", "mm"
     builtin env, "z_put", "vmss"
     builtin env, "z_lookup", "sms"
+
     return env
 
 fn kind s: str, p: Cell, env: Map -> str
     start = get p
     name = take s, p
+
     if same name, "i64"
         return "i"
     if same name, "str"
         return "s"
     if same name, "bool"
         return "b"
+
     if same name, "Cell"
         return "c"
     if same name, "Io"
         return "o"
     if same name, "Map"
         return "m"
+
     if size(lookup(env, join("type:", name))) > 0
         return join "@", name
+
     error "unknown type", start
     return ""
 
@@ -318,14 +365,17 @@ fn typename t: str -> str
         return "str"
     if same t, "b"
         return "bool"
+
     if same t, "c"
         return "Cell"
     if same t, "o"
         return "Io"
     if same t, "m"
         return "Map"
+
     if at(t, 0) == 64
         return slice t, 1, size(t)
+
     error "invalid type", 0
     return ""
 
@@ -356,6 +406,7 @@ fn constant pos: i64, t: str, literal: str -> Value
         value = Value ValueId(pos), t
         event cat(cat("Const ", register(value), " "), t, join(" ", literal))
         return value
+
     return temporary pos, t, cat("arith.constant ", literal, " : i64")
 
 fn jump target: str
@@ -385,12 +436,14 @@ fn temporary pos: i64, t: str, code: str -> Value
         emit code
     else
         define register(value), code
+
     return value
 
 fn store value: str, slot: str
     if hir()
         event cat("Store ", slot, join(" ", value))
         return
+
     emit join(cat("memref.store ", value, ", "), join(slot, "[] : memref<i64>"))
 
 fn allocate env: Map, name: str, pos: i64, t: str -> str
@@ -405,6 +458,7 @@ fn load env: Map, pos: i64, slot: str -> Value
         value = Value ValueId(pos), lookup(env, slot)
         event cat(cat("Read ", register(value), " "), value.ty, join(" ", slot))
         return value
+
     return temporary pos, lookup(env, slot), cat("memref.load ", slot, "[] : memref<i64>")
 
 fn binary op: str, a: str, b: str -> str
@@ -414,6 +468,7 @@ fn branch test: str, yes: str, no: str
     if hir()
         event cat(cat("Branch ", test, " "), yes, join(" ", no))
         return
+
     cond = join test, "_cond"
     define cond, cat("arith.cmpi ne, ", test, ", %zero : i64")
     emit join(binary("cf.cond_br", cond, yes), join(", ", no))
@@ -422,29 +477,34 @@ fn label name: str
     if hir()
         event join("Label ", name)
         return
+
     mlir join(name, ":\n")
 
 # String globals contain a trailing NUL. Source literals cannot contain
 # literal NUL bytes. MLIR uses a hex escape for carriage returns.
 fn string_global pos: i64, token: str
     mlir cat("  llvm.mlir.global private constant @s", number(pos), "(\"")
+
     i = 1
     while i < size(token) - 1
         start = i
         if byte(token, i) == 92
             i = i + 1
         i = i + 1
+
         part = slice token, start, i
         if same part, "\\r"
             mlir "\\0D"
         else
             mlir part
+
     mlir "\\00\")\n"
 
 fn string_value start: i64 -> Value
     id = number start
     ptr = join "%ptr", id
     addr = join "%addr", id
+
     define ptr, cat("llvm.mlir.addressof @s", id, " : !llvm.ptr")
     define addr, cat("llvm.ptrtoint ", ptr, " : !llvm.ptr to i64")
     return temporary start, "s", cat("func.call @z_literal(", addr, ") : (i64) -> i64")
@@ -460,6 +520,7 @@ fn precedence op: str -> i64
         return 4
     if same(op, "*") or same(op, "//") or same(op, "%")
         return 5
+
     return 0
 
 fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
@@ -467,17 +528,20 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
     result = lookup env, name
     if size(result) == 0
         error "unknown name", start
+
     parens = accept s, p, "("
     target = linked env, name
     code = cat "func.call @", target, "("
     operands = ""
     params = ""
+
     i = 1
     wanted = lookup env, argument(name, i)
     has_argument = parens
     if same lookup(env, "io:entry"), "yes"
         if same name, "z_main"
             error "only process entry can supply Io", start
+
         if same(name, "z_write") or same(name, "z_input") or same(name, "z_option") or same(name, "z_error")
             # Check the capability before erasing it at the runtime ABI.
             capability = expression s, p, env, 1, depth + 1
@@ -485,27 +549,34 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
             if size(wanted) > 0
                 expect s, p, ","
             has_argument = true
+
     if not has_argument and size(wanted) == 0
         error "expected () after function name", start
+
     while size(wanted) > 0
         if i > 1
             expect s, p, ","
             code = join code, ", "
             params = join params, ", "
+
         arg = expression s, p, env, 1, depth + 1
         require arg.ty, wanted, start
         if hir()
             operands = cat operands, " ", register(arg)
         code = join code, register(arg)
         params = join params, "i64"
+
         i = i + 1
         wanted = lookup env, argument(name, i)
+
     if parens
         expect s, p, ")"
+
     if hir()
         value = Value ValueId(start), result
         event cat(cat("Call ", register(value), " "), result, cat(" ", target, operands))
         return value
+
     code = cat code, ") : (", params
     return temporary start, result, cat(code, ") -> ", result_type(result))
 
@@ -518,11 +589,13 @@ fn constructor name: str, count: i64
         while i < count
             args = cat args, " %a", number(i)
             i = i + 1
+
         signature = cat name, " @", slice(name, 2, size(name))
         event cat("Function ", signature, args)
         event join("Record %r", args)
         finish "%r"
         return
+
     params = ""
     i = 0
     while i < count
@@ -530,10 +603,12 @@ fn constructor name: str, count: i64
             params = join params, ", "
         params = join params, cat("%a", number(i), ": i64")
         i = i + 1
+
     mlir cat("  func.func @", name, "(")
     mlir join(params, ") -> i64 {\n")
     define "%n", cat("arith.constant ", number(count), " : i64")
     define "%r", "func.call @zop_record(%n) : (i64) -> i64"
+
     i = 0
     while i < count
         index = number i
@@ -541,6 +616,7 @@ fn constructor name: str, count: i64
         args = cat index, ", %a", index
         emit cat("func.call @zop_init(%r, %i", args, ") : (i64, i64, i64) -> ()")
         i = i + 1
+
     emit "func.return %r : i64"
     mlir "  }\n"
 
@@ -552,9 +628,11 @@ fn declaration s: str, p: Cell, env: Map, declare: bool
     tag = join "@", name
     if declare and (size(lookup(env, key)) > 0 or size(lookup(env, symbol)) > 0 or same(name, "literal"))
         error "duplicate type or constructor", start
+
     if accept s, p, "distinct"
         expect s, p, "i64"
         end_line s, p
+
         if declare
             put env, key, "distinct"
             put env, symbol, tag
@@ -565,20 +643,25 @@ fn declaration s: str, p: Cell, env: Map, declare: bool
                 event cat("Function ", symbol, cat(" ", tag, " %x"))
                 finish "%x"
                 return
+
             mlir cat("  func.func @", symbol, "(%x: i64) -> i64 { func.return %x : i64 }\n")
         return
+
     end_line s, p
     depth = indent s, p
     if depth <= 0
         error "expected type members", start
+
     cases = same peek(s, p), "case"
     i = 0
     while indent(s, p) > 0
         if indent(s, p) != depth or accept(s, p, "case") != cases
             error "expected either fields or cases", get(p)
+
         member = cat tag, ".", identifier(s, p)
         if declare and size(lookup(env, member)) > 0
             error "duplicate member", get(p)
+
         if cases
             if declare
                 put env, member, number(i)
@@ -589,8 +672,10 @@ fn declaration s: str, p: Cell, env: Map, declare: bool
                 put env, member, t
                 put env, join(member, ":index"), number(i)
                 put env, argument(symbol, i + 1), t
+
         i = i + 1
         end_line s, p
+
     if declare
         if cases
             put env, key, "cases"
@@ -610,6 +695,7 @@ fn primary s: str, p: Cell, env: Map, depth: i64 -> Value
         field = lookup env, member
         if size(field) == 0 or same(lookup(env, join("type:", typename(t))), "cases")
             error "unknown field", pos
+
         wrapper = same lookup(env, join("type:", typename(t))), "distinct"
         index = lookup env, join(member, ":index")
         if hir()
@@ -628,6 +714,7 @@ fn primary s: str, p: Cell, env: Map, depth: i64 -> Value
                 define slot, cat("arith.constant ", index, " : i64")
                 args = cat register(value), ", ", slot
                 value = temporary pos, field, cat("func.call @zop_field(", args, ") : (i64, i64) -> i64")
+
     return value
 
 fn decimal token: str, start: i64 -> str
@@ -635,6 +722,7 @@ fn decimal token: str, start: i64 -> str
     while i + 1 < size(token) and byte(token, i) == 48
         i = i + 1
     digits = slice token, i, size(token)
+
     limit = "9223372036854775807"
     if size(digits) > size(limit)
         error "integer out of range", start
@@ -644,30 +732,37 @@ fn decimal token: str, start: i64 -> str
             j = j + 1
         if j < size(limit) and byte(digits, j) > byte(limit, j)
             error "integer out of range", start
+
     return digits
 
 fn atom s: str, p: Cell, env: Map, depth: i64 -> Value
     start = get p
     if depth >= 128
         error "expression nesting limit", start
+
     token = take s, p
     c = byte token, 0
     if digit c
         return constant start, "i", decimal(token, start)
+
     if c == 34
         if hir()
             value = Value ValueId(start), "s"
             event cat("String ", register(value), join(" ", token))
             return value
+
         return string_value start
+
     if same token, "true"
         return constant start, "b", "1"
     if same token, "false"
         return constant start, "b", "0"
+
     if same token, "("
         inner = expression s, p, env, 1, depth + 1
         expect s, p, ")"
         return inner
+
     if same(token, "-") and accept(s, p, "9223372036854775808")
         return constant start, "i", "-9223372036854775808"
     if same(token, "not") or same(token, "-") or same(token, "+")
@@ -679,16 +774,21 @@ fn atom s: str, p: Cell, env: Map, depth: i64 -> Value
                 event cat("Not ", register(value), join(" ", register(operand)))
                 return value
             return temporary start, "b", cat("arith.xori %one, ", register(operand), " : i64")
+
         require operand.ty, "i", start
         if same token, "+"
             return operand
+
         if hir()
             value = Value ValueId(start), "i"
             event cat("CheckedNegate ", register(value), join(" ", register(operand)))
             return value
+
         return temporary start, "i", cat("arith.subi %zero, ", register(operand), " {zop.checked} : i64")
+
     if not letter(c) or reserved(token)
         error "expected expression", start
+
     if same lookup(env, join("type:", token)), "cases"
         expect s, p, "."
         tag = join "@", token
@@ -696,9 +796,11 @@ fn atom s: str, p: Cell, env: Map, depth: i64 -> Value
         if size(which) == 0
             error "unknown case", start
         return constant start, tag, which
+
     local = join "v_", token
     if same(peek(s, p), "(") or size(lookup(env, local)) == 0
         return call s, p, env, start, depth
+
     return load env, start, lookup(env, local)
 
 fn predicate op: BinaryOp -> str
@@ -714,6 +816,7 @@ fn predicate op: BinaryOp -> str
         return "sle"
     if op == BinaryOp.GreaterEqual
         return "sge"
+
     error "unknown comparison", 0
     return ""
 
@@ -731,15 +834,19 @@ fn division pos: i64, op: BinaryOp, a: str, b: str -> str
     ok = join "%valid", id
     lhs = join "%lhs", id
     rhs = join "%rhs", id
+
     define nz, cat("arith.cmpi ne, ", b, ", %zero : i64")
     emit cat("cf.assert ", nz, ", \"division by zero\"")
+
     define lhs, cat("arith.cmpi ne, ", a, ", %min : i64")
     define rhs, cat("arith.cmpi ne, ", b, ", %neg : i64")
     define ok, join(binary("arith.ori", lhs, rhs), " : i1")
     emit cat("cf.assert ", ok, ", \"integer overflow\"")
+
     quotient = join binary("arith.floordivsi", a, b), " : i64"
     if op == BinaryOp.FloorDivide
         return quotient
+
     q = join "%q", id
     product = join "%product", id
     define q, quotient
@@ -753,14 +860,17 @@ fn spelling op: BinaryOp -> str
         return "CheckedSubtract"
     if op == BinaryOp.CheckedMultiply
         return "CheckedMultiply"
+
     if op == BinaryOp.FloorDivide
         return "FloorDivide"
     if op == BinaryOp.FloorModulo
         return "FloorModulo"
+
     if op == BinaryOp.Equal
         return "Equal"
     if op == BinaryOp.NotEqual
         return "NotEqual"
+
     if op == BinaryOp.Less
         return "Less"
     if op == BinaryOp.LessEqual
@@ -769,6 +879,7 @@ fn spelling op: BinaryOp -> str
         return "Greater"
     if op == BinaryOp.GreaterEqual
         return "GreaterEqual"
+
     error "unknown binary operation", 0
     return ""
 
@@ -778,10 +889,12 @@ fn lower_binary node: Binary -> Value
         operands = cat register(node.left), " ", register(node.right)
         event cat(head, join(" ", node.result.ty), join(" ", operands))
         return node.result
+
     a = register node.left
     b = register node.right
     pos = node.result.id.value
     op = node.op
+
     if op == BinaryOp.FloorDivide or op == BinaryOp.FloorModulo
         define register(node.result), division(pos, op, a, b)
     else
@@ -794,36 +907,44 @@ fn lower_binary node: Binary -> Value
             define register(node.result), join(binary(instruction, a, b), " {zop.checked} : i64")
         else
             define register(node.result), comparison(pos, op, a, b)
+
     return node.result
 
 fn expression s: str, p: Cell, env: Map, minimum: i64, depth: i64 -> Value
     left = primary s, p, env, depth
     power = precedence peek(s, p)
+
     while power >= minimum
         pos = get p
         op = take s, p
+
         if power < 3
             require left.ty, "b", pos
             rhs = join "^rhs", number(pos)
             done = join "^merge", number(pos)
             slot = allocate env, join("logic", number(pos)), pos, "b"
             store register(left), slot
+
             if same op, "or"
                 branch register(left), done, rhs
             else
                 branch register(left), rhs, done
+
             label rhs
             right = expression s, p, env, power + 1, depth + 1
             require right.ty, "b", pos
             store register(right), slot
             jump done
+
             label done
             left = load env, pos, slot
         else
             right = expression s, p, env, power + 1, depth + 1
             node = check_binary env, pos, operation(op, pos), left, right
             left = lower_binary node
+
         power = precedence peek(s, p)
+
     return left
 
 fn assignment s: str, p: Cell, env: Map, start: i64, name: str
@@ -831,11 +952,13 @@ fn assignment s: str, p: Cell, env: Map, start: i64, name: str
     t = value.ty
     if same t, "v"
         error "cannot bind a void expression", start
+
     slot = lookup env, name
     if size(slot) == 0
         slot = allocate env, name, start, t
     else
         require t, lookup(env, slot), start
+
     store register(value), slot
     end_line s, p
 
@@ -847,24 +970,29 @@ fn final_if s: str, start: i64, depth: i64 -> bool
         while get(p) < size(s) and at(s, get(p)) != 10
             set p, get(p) + 1
         next_line s, p
+
     return indent(s, p) < depth
 
 fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
     start = get p
     id = number start
     done = join "^done", id
+
     if accept s, p, "if"
         cond = expression s, p, env, 1, 0
         require cond.ty, "b", start
         end_line s, p
+
         yes = join "^then", id
         no = join "^else", id
         branch register(cond), yes, no
+
         label yes
         last = tail and final_if(s, get(p), depth)
         exits = block s, p, scope(env), depth, last
         if not exits
             jump done
+
         label no
         other = false
         if indent(s, p) == depth and accept(s, p, "else")
@@ -872,24 +1000,29 @@ fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
             other = block s, p, scope(env), depth, last
         if not other
             jump done
+
         if exits and other
             return true
         label done
         return false
+
     if accept s, p, "while"
         test = join "^loop", id
         body = join "^body", id
         jump test
         label test
+
         cond = expression s, p, env, 1, 0
         require cond.ty, "b", start
         end_line s, p
         branch register(cond), body, done
+
         label body
         if not block(s, p, scope(env), depth, false)
             jump test
         label done
         return false
+
     explicit = accept s, p, "return"
     result = lookup env, "result"
     if explicit and (get(p) == size(s) or at(s, get(p)) == 10)
@@ -897,6 +1030,7 @@ fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
         finish ""
         end_line s, p
         return true
+
     if not explicit and letter(at(s, start))
         first = take s, p
         if accept s, p, "="
@@ -905,9 +1039,11 @@ fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
             assignment s, p, env, start, join("v_", first)
             return false
         set p, start
+
     value = expression s, p, env, 1, 0
     end_line s, p
     t = value.ty
+
     if explicit or (tail and indent(s, p) < depth and not same(t, "v") and not same(result, "v"))
         require t, result, start
         if same t, "v"
@@ -915,6 +1051,7 @@ fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
         else
             finish register(value)
         return true
+
     return false
 
 fn block s: str, p: Cell, env: Map, parent: i64, tail: bool -> bool
@@ -923,6 +1060,7 @@ fn block s: str, p: Cell, env: Map, parent: i64, tail: bool -> bool
         error "indentation limit", get(p)
     if depth <= parent
         error "expected indented block", get(p)
+
     exits = false
     while indent(s, p) > parent
         if indent(s, p) != depth
@@ -930,6 +1068,7 @@ fn block s: str, p: Cell, env: Map, parent: i64, tail: bool -> bool
         if exits
             error "unreachable statement", get(p)
         exits = statement s, p, env, depth, tail
+
     return exits
 
 fn function s: str, p: Cell, globals: Map, declare: bool
@@ -938,6 +1077,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
     name = symbol identifier(s, p)
     if not runtime() and same(name, "z_literal")
         error "reserved runtime symbol", pos
+
     env = scope globals
     parens = accept s, p, "("
     params = ""
@@ -945,17 +1085,20 @@ fn function s: str, p: Cell, globals: Map, declare: bool
     bindings = ""
     entry = same(name, "z_main") and same(lookup(globals, "io:entry"), "yes")
     count = 0
+
     while letter at(s, get(p))
         id = number get(p)
         arg = join "%a", id
         param = join "v_", identifier(s, p)
         if size(lookup(env, param)) > 0
             error "duplicate parameter", get(p)
+
         expect s, p, ":"
         t = kind s, p, env
         slot = join "%slot", id
         put env, param, slot
         put env, slot, t
+
         if entry
             arg = "%zero"
         init = cat init, join("    ", slot), " = memref.alloca() : memref<i64>\n"
@@ -963,30 +1106,38 @@ fn function s: str, p: Cell, globals: Map, declare: bool
         init = cat init, slot, "[] : memref<i64>\n"
         if hir()
             bindings = cat bindings, " ", slot
+
         count = count + 1
         if declare
             put globals, argument(name, count), t
+
         if size(params) > 0
             params = join params, ", "
         params = cat params, arg, ": i64"
+
         if not accept(s, p, ",")
             if letter at(s, get(p))
                 error "expected comma", get(p)
+
     if parens
         expect s, p, ")"
+
     result = "v"
     if accept s, p, "->"
         result = kind s, p, env
     end_line s, p
+
     if declare
         if size(lookup(globals, name)) > 0
             error "duplicate function", pos
         put globals, name, result
+
         prefix = lookup globals, "module:prefix"
         if size(prefix) > 0
             if same name, "z_main"
                 error "imported module cannot define main", pos
             put globals, join("link:", name), join(prefix, name)
+
         while indent(s, p) > 0
             while get(p) < size(s) and at(s, get(p)) != 10
                 start = get p
@@ -997,6 +1148,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
     else
         put env, "result", result
         name = linked env, name
+
         # Only the process entry materializes an Io value. The external
         # main ABI still takes no arguments on either native backend.
         if entry
@@ -1007,6 +1159,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
         else
             if hir()
                 event cat(cat("Function ", name, " "), result, bindings)
+
         mlir cat("  func.func @", name, "(")
         mlir cat(params, ") -> ", result_type(result))
         mlir " {\n"
@@ -1015,21 +1168,25 @@ fn function s: str, p: Cell, globals: Map, declare: bool
         emit "%min = arith.constant -9223372036854775808 : i64"
         emit "%neg = arith.constant -1 : i64"
         mlir init
+
         exits = block s, p, env, 0, true
         if not exits
             if not same(result, "v")
                 error "missing return value", pos
             finish ""
+
         mlir "  }\n"
 
 fn program s: str, start: i64, globals: Map, declare: bool
     p = cell start
     next_line s, p
+
     while get(p) < size(s)
         if indent(s, p) != 0
             error "unexpected indentation", get(p)
         if same peek(s, p), "from"
             error "imports must be at the start of the entry file", get(p)
+
         if accept s, p, "type"
             if size(lookup(globals, "module:prefix")) > 0
                 error "imported modules support functions only", get(p)
@@ -1042,15 +1199,18 @@ fn program s: str, start: i64, globals: Map, declare: bool
 fn imports s: str, p: Cell, names: Map -> i64
     next_line s, p
     count = 0
+
     while same peek(s, p), "from"
         if indent(s, p) != 0
             error "unexpected indentation", get(p)
+
         take s, p
         name = identifier s, p
         if size(lookup(names, name)) > 0
             error "duplicate module", get(p)
         put names, name, "seen"
         put names, number(count), name
+
         expect s, p, "import"
         i = 0
         more = true
@@ -1059,15 +1219,18 @@ fn imports s: str, p: Cell, names: Map -> i64
             more = accept s, p, ","
             i = i + 1
         end_line s, p
+
         if same option(), "--imports"
             event name
         count = count + 1
+
     return count
 
 fn linked env: Map, name: str -> str
     target = lookup env, join("link:", name)
     if size(target) > 0
         return target
+
     return name
 
 # Each file has a decimal byte count, newline, exact source and newline.
@@ -1076,14 +1239,17 @@ fn frame_end s: str, p: Cell -> i64
     i = get p
     if not digit(at(s, i))
         error "missing module length", i
+
     n = 0
     while digit(at(s, i))
         n = n * 10 + at(s, i) - 48
         if n > size(s)
             error "invalid module length", i
         i = i + 1
+
     if at(s, i) != 10 or at(s, i + 1 + n) != 10
         error "truncated module", i
+
     set p, i + 1
     return i + 1 + n
 
@@ -1096,6 +1262,7 @@ fn bind_module unit: str, local: Map, root: Map, names: Map, pos: i64
             error cat("unknown import from ", unit, join(": ", slice(name, 2, size(name)))), pos
         if size(lookup(root, name)) > 0
             error "duplicate imported name", pos
+
         put root, name, lookup(local, name)
         put root, join("link:", name), target
         j = 1
@@ -1103,6 +1270,7 @@ fn bind_module unit: str, local: Map, root: Map, names: Map, pos: i64
             key = argument name, j
             put root, key, lookup(local, key)
             j = j + 1
+
         i = i + 1
         name = lookup names, argument(unit, i)
 
@@ -1111,12 +1279,14 @@ fn main -> i64
     bundle = same(mode, "--bundle-hir") or same(mode, "--bundle-mlir")
     if size(mode) > 0 and not hir() and not bundle and not same(mode, "--imports")
         error "unknown frontend mode", 0
+
     files = input()
     p = cell 0
     stop = size files
     if bundle
         stop = frame_end files, p
     s = slice files, 0, stop
+
     names = table()
     count = imports s, p, names
     if same mode, "--imports"
@@ -1124,14 +1294,17 @@ fn main -> i64
     if count > 0 and not bundle
         error "imports require the Zop driver", 0
     start = get p
+
     mlir "module {\n"
     mlir "  func.func private @z_literal(i64) -> i64\n"
     mlir "  func.func private @zop_record(i64) -> i64\n"
     mlir "  func.func private @zop_init(i64, i64, i64) -> ()\n"
     mlir "  func.func private @zop_field(i64, i64) -> i64\n"
+
     base = builtins()
     globals = scope base
     program s, start, globals, true
+
     if runtime()
         require lookup(globals, "main"), "i", 0
         require lookup(globals, argument("main", 1)), "i", 0
@@ -1146,20 +1319,24 @@ fn main -> i64
             if not same first, "o"
                 error "expected fn main -> i64 or fn main io: Io -> i64", 0
             put base, "io:entry", "yes"
+
     i = 0
     while i < count
         unit = lookup names, number(i)
         set p, stop + 1
         stop = frame_end files, p
         source = slice files, 0, stop
+
         local = scope base
         put local, "module:prefix", cat("m", number(i), "_")
         program source, get(p), local, true
         bind_module unit, local, globals, names, get(p)
         program source, get(p), local, false
         i = i + 1
+
     if bundle and stop + 1 != size(files)
         error "unexpected module data", stop
+
     program s, start, globals, false
     mlir "}\n"
     return 0

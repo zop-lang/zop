@@ -1,12 +1,15 @@
 fn fib n: i64 -> i64
     if n < 2
         return n
+
     fib(n - 1) + fib(n - 2)
 
 fn main -> i64
     i = 0
+
     while i < 10
         write(number(fib(i)))
         write("\n")
         i = i + 1
+
     return 0

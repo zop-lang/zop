@@ -14,6 +14,7 @@ type Program
 fn truth b: bool -> str
     if b
         return "1"
+
     return "0"
 
 # Long division keeps both magnitudes negative so MIN is representable.
@@ -23,12 +24,14 @@ fn divide op: str, x: i64, y: i64 -> i64
         error "DivideByZero", 0
     if x == -9223372036854775808 and y == -1
         error "IntegerOverflow", 0
+
     a = x
     b = y
     if a > 0
         a = -a
     if b > 0
         b = -b
+
     q = 0
     while a <= b
         step = b
@@ -36,16 +39,20 @@ fn divide op: str, x: i64, y: i64 -> i64
         while step >= -4611686018427387904 and step + step >= a
             step = step + step
             count = count + count
+
         a = a - step
         q = q + count
+
     if (x < 0) != (y < 0)
         if a != 0
             q = q - 1
             a = b - a
     else
         q = -q
+
     if same op, "FloorDivide"
         return q
+
     if y < 0
         return a
     return -a
@@ -59,10 +66,12 @@ fn binary op: str, x: i64, y: i64 -> str
         return number x * y
     if same(op, "FloorDivide") or same(op, "FloorModulo")
         return number divide(op, x, y)
+
     if same op, "Equal"
         return truth x == y
     if same op, "NotEqual"
         return truth x != y
+
     if same op, "Less"
         return truth x < y
     if same op, "LessEqual"
@@ -71,12 +80,14 @@ fn binary op: str, x: i64, y: i64 -> str
         return truth x > y
     if same op, "GreaterEqual"
         return truth x >= y
+
     error "unknown HIR instruction", 0
     return ""
 
 fn index s: str -> Map
     labels = table()
     p = cell 0
+
     while get(p) < size(s)
         op = word s, p
         if same(op, "Function") or same(op, "Label")
@@ -84,12 +95,14 @@ fn index s: str -> Map
             put labels, name, number(get(p))
         line s, p
         set p, get(p) + 1
+
     return labels
 
 fn dispatch program: Program, name: str, args: Map, depth: i64 -> str
     if same name, "z_write"
         write lookup(args, "0")
         return ""
+
     if same name, "z_number"
         return number decimal(lookup(args, "0"))
     if same name, "z_size"
@@ -98,29 +111,36 @@ fn dispatch program: Program, name: str, args: Map, depth: i64 -> str
         return truth same(lookup(args, "0"), lookup(args, "1"))
     if same name, "z_join"
         return join lookup(args, "0"), lookup(args, "1")
+
     if size(lookup(program.labels, name)) == 0
         error join("unsupported HIR call ", name), 0
+
     return execute program, name, args, depth + 1
 
 fn execute program: Program, name: str, args: Map, depth: i64 -> str
     if depth > 128
         error "reference call depth exhausted", 0
+
     s = program.code
     p = cell decimal(lookup(program.labels, name))
     frame = table()
     word s, p
+
     i = 0
     while not end(s, p)
         slot = word s, p
         put frame, slot, lookup(args, number(i))
         i = i + 1
+
     while get(program.budget) > 0
         set program.budget, get(program.budget) - 1
         set p, get(p) + 1
         op = word s, p
         dest = word s, p
+
         if same op, "Return"
             return lookup frame, dest
+
         if same op, "Branch"
             yes = word s, p
             no = word s, p
@@ -134,17 +154,21 @@ fn execute program: Program, name: str, args: Map, depth: i64 -> str
             else
                 if not same(op, "Label")
                     assign program, frame, p, op, dest, depth
+
     error "reference instruction budget exhausted", get(p)
     return ""
 
 fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
     s = program.code
+
     if same op, "Store"
         put frame, dest, lookup(frame, word(s, p))
         return
+
     if same op, "String"
         put frame, dest, string_value(line(s, p))
         return
+
     if same(op, "Not") or same(op, "CheckedNegate")
         n = decimal lookup(frame, word(s, p))
         if same op, "Not"
@@ -152,6 +176,7 @@ fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
         else
             put frame, dest, number(-n)
         return
+
     if same op, "Record"
         # The fuel counter decreases on every instruction, even across calls.
         key = join number(get(program.budget)), ":"
@@ -161,26 +186,31 @@ fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
             index = index + 1
         put frame, dest, key
         return
+
     word s, p
     a = word s, p
     if same op, "Field"
         key = join lookup(frame, a), word(s, p)
         put frame, dest, lookup(program.records, key)
         return
+
     if same op, "Const"
         put frame, dest, a
         return
     if same op, "Read"
         put frame, dest, lookup(frame, a)
         return
+
     if same op, "Call"
         args = table()
         i = 0
         while not end(s, p)
             put args, number(i), lookup(frame, word(s, p))
             i = i + 1
+
         put frame, dest, dispatch(program, a, args, depth)
         return
+
     x = decimal lookup(frame, a)
     y = decimal lookup(frame, word(s, p))
     put frame, dest, binary(op, x, y)
@@ -188,4 +218,5 @@ fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
 fn main -> i64
     code = input()
     program = Program code, index(code), cell(1000000), table()
+
     return decimal execute(program, "z_main", table(), 0)

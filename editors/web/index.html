@@ -96,12 +96,15 @@ fn fib n: i64 -> i64
     else
         left = fib n - 1
         right = fib n - 2
+
         left + right
 
 fn main -> i64
     answer = fib 10
+
     write "fib(10) = "
     write number(answer)
+
     0`,
   "records.zop": String.raw`type Position distinct i64
 
@@ -112,9 +115,11 @@ type Token
 fn main -> i64
     start = Position 3
     token = Token start, "hello"
+
     write token.text
     write " at byte "
     write number(token.offset.value)
+
     0`,
   "division.zop": String.raw`# Remainders take the sign of the divisor
 fn remainder a: i64, b: i64 -> i64
@@ -123,11 +128,14 @@ fn remainder a: i64, b: i64 -> i64
 fn main -> i64
     x = -7
     y = 3
+
     q = x // y
     r = remainder x, y
+
     write number(q)
     write " remainder "
     write number(r)
+
     0`
 };
 const $ = id => document.getElementById(id);

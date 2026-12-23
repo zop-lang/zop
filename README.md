@@ -89,6 +89,7 @@ from greetings import greet
 
 fn main io: Io -> i64
     greet io, "Zop"
+
     0
 ```
 
