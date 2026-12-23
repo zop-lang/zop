@@ -48,6 +48,8 @@ fn invariant_self_hosting_reaches_a_fixed_point_and_runs_new_programs() {
     check_execution(&zop, &dir);
     check_division(&zop, &dir);
     check_shadow(&zop, &dir);
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    check_arm64(&next, &dir);
     check_disagreement(&zop, &dir);
     check_rejections(&zop, &dir);
 
@@ -269,4 +271,74 @@ fn check_disagreement(zop: &Path, dir: &Path) {
     assert_eq!(shadow.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&shadow.stderr).contains("shadow mismatch"));
     assert!(shadow.stdout.is_empty());
+}
+
+// Compare the native compiler against its MLIR-built seed, then rebuild in
+// a new directory containing neither the Rust code generator nor C sources.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_arm64(seed: &Path, dir: &Path) {
+    let first = dir.join("arm64");
+    let next = dir.join("rebuilt");
+    run(Command::new("tools/bootstrap-arm64.sh").arg(&first).arg("--seed").arg(seed));
+    run(Command::new("tools/bootstrap-arm64.sh")
+        .arg(&next)
+        .arg("--from")
+        .arg(&first)
+        .env("PATH", "/usr/bin:/bin"));
+    for tool in ["zopc", "zop-as", "zopi"] {
+        assert_eq!(
+            fs::read(first.join(tool)).unwrap(),
+            fs::read(next.join(tool)).unwrap(),
+            "{tool}"
+        );
+    }
+    assert!(!next.join("zop-codegen").exists());
+
+    let driver = next.join("zop-arm64");
+    for source in ["bootstrap/compiler.zop", "examples/fibonacci.zop", "examples/records.zop"] {
+        let reference = run(Command::new(seed.join("zop")).args(["emit-hir", source]));
+        let actual = run(Command::new(&driver).args(["emit-hir", source]));
+        assert_eq!(actual.stdout, reference.stdout, "{source}");
+    }
+    check_execution(&driver, &next);
+    check_division(&driver, &next);
+    check_shadow(&driver, &next);
+    check_arm64_frames(&driver, &next);
+
+    let invalid = next.join("broken.zop");
+    fs::write(&invalid, "fn main -> i64\n    missing()\n").unwrap();
+    let rejected = Command::new(&driver).arg("emit-asm").arg(invalid).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("unknown name"));
+
+    // Losing the Zop emitter must not switch the build to another backend.
+    fs::remove_file(next.join("zop-as")).unwrap();
+    let result = Command::new(&driver).args(["run", "examples/fibonacci.zop"]).output().unwrap();
+    assert!(!result.status.success());
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("zop-as"));
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_arm64_frames(driver: &Path, dir: &Path) {
+    let source = dir.join("frames.zop");
+    // More than one page of live stack slots and all eight argument registers.
+    let mut text = String::from("fn main -> i64\n    a = 0\n");
+    text.push_str(&"    a = a + 1\n".repeat(300));
+    text.push_str(
+        r#"    write number(pick(a, 1, 2, 3, 4, 5, 6, 7))
+    0
+
+fn pick a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64 -> i64
+    a - h
+"#,
+    );
+    fs::write(&source, text).unwrap();
+    assert_eq!(run(Command::new(driver).arg("shadow").arg(&source)).stdout, b"293");
+    fs::write(&source, "fn main -> i64\n    0\nfn many a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64 -> i64\n    i\n").unwrap();
+    let rejected = Command::new(driver).arg("emit-asm").arg(&source).output().unwrap();
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("eight arguments"));
 }

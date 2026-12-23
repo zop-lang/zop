@@ -42,7 +42,41 @@ The installer uses the rebuilt compiler to build the reference interpreter
 as an ordinary Zop program. The previous bootstrap predates nominal types.
 Build this version once with the Rust seed before using it to rebuild itself.
 
-### Native boundary
+### Self-hosted ARM64 backend
+
+On Apple Silicon, the [Zop emitter](../../bootstrap/arm64.zop) lowers
+checked HIR directly to Darwin assembly. Seed it once from the installed
+MLIR compiler. The second command runs the native result against the
+reference interpreter.
+
+```sh
+tools/bootstrap-arm64.sh .zop/arm64 --seed .zop
+.zop/arm64/zop-arm64 shadow examples/fibonacci.zop
+.zop/arm64/zop-arm64 emit-asm examples/records.zop
+tools/bootstrap-arm64.sh .zop/arm64 --from .zop/arm64
+```
+
+The last command needs only the previous Zop frontend, the Zop ARM64
+emitter, the C runtime object, shell tools and the host assembler and
+linker. It rebuilds the frontend, emitter and reference interpreter
+twice. For each tool the HIR, assembly, native object and executable
+must match before installation. The runtime object is an input to this
+proof. An edit to `zop.h` requires a new seed.
+
+The emitter and interpreter both read the checked instruction stream
+with [tape.zop](../../bootstrap/tape.zop). The bootstrap scripts prepend
+that file to each tool until Zop has modules. The native driver assembles
+each translation with Clang and links it against `runtime.o`. A missing
+emitter or unsupported input fails the build. The default `zop` driver
+continues to use MLIR and Cranelift.
+
+This initial emitter passes up to eight word-sized arguments in registers
+and stores values across calls in distinct stack slots. It rejects
+functions that need more than 4,096 slots. Its simple frame layout favors
+auditing over compact code. The [parity criteria](testing.md#criteria-for-replacing-a-backend)
+still apply before changing the default.
+
+### MLIR boundary
 
 The frontend uses `func` for signatures and calls, `arith` for scalar
 operations, and `cf` for branches and assertions. Each mutable local has
@@ -87,7 +121,7 @@ The bootstrap types `str`, `Cell` and `Map` and the functions listed in
 `builtins` are a temporary runtime interface. The compiler accepts ASCII
 identifiers and byte strings, limits expression nesting to 128 levels and
 indentation to 256 spaces. It does not implement the full type system,
-modules or ownership. The native code generator remains a Rust binary.
+modules or ownership. The default code generator remains a Rust binary.
 
 ## Production self-hosting
 

@@ -40,7 +40,7 @@ representation covers scalar execution. It does not yet encode ownership,
 shapes or effects. The textual dump is private and can change between
 compiler versions.
 
-There are two ways to consume a checked program.
+The compiler exposes two output formats.
 
 - `emit-mlir` sends the operations to native lowering. For `x % y` the
   backend checks the divisor and quotient, computes the floor quotient,
@@ -52,6 +52,9 @@ There are two ways to consume a checked program.
   represent the signed minimum and never executes the division or
   remainder operator it checks.
 
+The experimental [ARM64 emitter](self-hosting.md#self-hosted-arm64-backend)
+reads the same checked stream and emits Darwin assembly.
+
 The instruction stream can expose a native lowering error. Both consumers
 still share source analysis. Keep independent examples with known answers
 and the wider-integer identity checks in [the integration
@@ -59,7 +62,7 @@ suite](../../tests/bootstrap_tests.rs).
 
 ## Self-hosted frontend
 
-The [Zop frontend](self-hosting.md#native-boundary) writes MLIR to a separate
+The [Zop frontend](self-hosting.md#mlir-boundary) writes MLIR to a separate
 native code generator. Its verified control-flow blocks and the Rust
 frontend's in-memory modules share one Cranelift translator. The translator
 borrows MLIR blocks and maps their values directly to Cranelift registers.

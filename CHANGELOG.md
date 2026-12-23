@@ -6,6 +6,9 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Rebuild the experimental Apple Silicon toolchain with a Zop ARM64 emitter.
+  The interpreter now handles records, case tags and distinct words.
+
 - Build the experimental compiler in Zop through MLIR and Cranelift. Verify
   matching MLIR, native objects and executables before installation.
 - Load only the arithmetic and function dialects for scalar MLIR modules.

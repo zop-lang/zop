@@ -67,13 +67,12 @@ exit status, compiles the same bytes through MLIR and Cranelift, then
 compares the native program's standard output byte for byte and checks its
 status. It publishes the output only on agreement. Run it on deterministic
 fixtures. The reference path supports scalar arithmetic, conditionals,
-loops, recursion, string literals, `write`, `number`, `size`, `same` and
+loops, recursion, records, distinct words, case tags, string literals, `write`, `number`, `size`, `same` and
 `join`. Its limits are one million instructions and 128 nested calls.
 
 A mismatch, a diagnostic, a missing tool or a reference status of 128 or
-higher fails the comparison. The reference path rejects nominal type
-declarations. It cannot certify trap equivalence, arbitrary I/O, cells,
-maps or compiler self-builds. Normal `run` and `build` always use native
+higher fails the comparison. The reference path cannot certify trap
+equivalence, arbitrary I/O, cells, maps or compiler self-builds. Normal `run` and `build` always use native
 code. A failed build never retries with the interpreter.
 
 ### Criteria for replacing a backend
