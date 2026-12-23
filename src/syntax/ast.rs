@@ -407,6 +407,9 @@ pub enum BinaryOperator {
     /// Fractional division in the target language contract.
     Divide,
 
-    /// Integer remainder in the target language contract.
-    Remainder,
+    /// Integer quotient rounded toward negative infinity.
+    FloorDivide,
+
+    /// Paired modulo whose nonzero result has the divisor's sign.
+    FloorModulo,
 }

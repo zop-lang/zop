@@ -180,7 +180,6 @@ impl ast::BinaryOperator {
             B::Subtract => "-",
             B::Multiply => "*",
             B::Divide => "/",
-            B::Remainder => "%",
         }
     }
 
@@ -192,7 +191,7 @@ impl ast::BinaryOperator {
             B::StrictEqual | B::StrictNotEqual => 4,
             B::Less | B::LessEqual | B::Greater | B::GreaterEqual => 5,
             B::Add | B::Subtract => 6,
-            B::Multiply | B::Divide | B::Remainder => 7,
+            B::Multiply | B::Divide => 7,
         }
     }
 }

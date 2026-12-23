@@ -197,7 +197,4 @@ pub(super) enum BinaryOperator {
 
     /// Floating-point division.
     Divide,
-
-    /// Floating-point remainder retained as nonconforming bootstrap scaffolding.
-    Remainder,
 }

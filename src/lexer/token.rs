@@ -156,7 +156,10 @@ pub enum TokenKind {
     /// Fractional division operator `/`.
     Slash,
 
-    /// Integer remainder operator `%`.
+    /// Integer floor division operator `//`.
+    DoubleSlash,
+
+    /// Floor modulo operator `%`.
     Percent,
 
     /// Matrix multiplication operator `@`.

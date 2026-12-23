@@ -79,3 +79,16 @@ fn pure_scalar_mlir_is_canonicalized_before_leaving_the_layer() {
     assert!(mlir.contains("arith.constant 84"));
     assert!(!mlir.contains("arith.addi"));
 }
+
+#[test]
+fn invariant_both_floor_operations_guard_the_quotient_before_division() {
+    for op in ["//", "%"] {
+        let source = format!("fn probe x: i64, y: i64 -> i64\n    x {op} y\n");
+        let hir = analyze(&source).unwrap();
+        let mlir = mlir_text(&hir).unwrap();
+        let (guards, _) = mlir.split_once("arith.floordivsi").expect("floor quotient");
+        assert_eq!(guards.matches("cf.assert").count(), 2);
+        assert!(guards.contains("division by zero") && guards.contains("integer overflow"));
+        assert!(!mlir.contains("arith.remsi"));
+    }
+}

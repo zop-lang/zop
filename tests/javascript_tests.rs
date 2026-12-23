@@ -80,12 +80,12 @@ fn printer_preserves_tokens_and_uses_compact_float_literals() {
 
 #[test]
 fn unchecked_i32_division_does_not_acquire_javascript_semantics() {
-    let source = "fn divide left: i32, right: i32 -> i32\n    left / right\n";
-    let hir = analyze(source).expect("source should type-check");
-
-    let errors = javascript_text(&hir).expect_err("unchecked division must stop");
-
-    assert_eq!(errors[0].code, "J0002");
+    for op in ["/", "//", "%"] {
+        let source = format!("fn divide left: i32, right: i32 -> i32\n    left {op} right\n");
+        let hir = analyze(&source).expect("source should type-check");
+        let errors = javascript_text(&hir).expect_err("unchecked division must stop");
+        assert_eq!(errors[0].code, "J0002");
+    }
 }
 
 #[test]

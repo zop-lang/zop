@@ -195,3 +195,29 @@ fn compare(label: &str, cases: &[Case], inputs: &[(i64, i64)]) {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn invariant_floor_division_and_modulo_agree_for_both_signs() {
+    let values = (i8::MIN..=i8::MAX).map(i64::from).chain([i64::MIN, i64::MAX]);
+    let inputs = values
+        .clone()
+        .flat_map(|x| values.clone().filter_map(move |y| x.checked_div(y).map(|_| (x, y))))
+        .collect::<Vec<_>>();
+
+    // C and C++ divide toward zero. Rust instead starts from the nonnegative
+    // Euclidean remainder and reconstructs the quotient in widened arithmetic.
+    let adjust = "((x % y != 0) && ((x < 0) != (y < 0)))";
+    let cases = [
+        Case::new(format!("(x % y) + ({adjust} ? y : 0)"), floor_modulo).with_body("x % y"),
+        Case::new(format!("(x / y) - {adjust}"), |x, y| {
+            ((i128::from(x) - i128::from(floor_modulo(x, y))) / i128::from(y)) as i64
+        })
+        .with_body("x // y"),
+    ];
+    compare("floor", &cases, &inputs);
+}
+
+fn floor_modulo(x: i64, y: i64) -> i64 {
+    let r = x.rem_euclid(y);
+    if r != 0 && y < 0 { r + y } else { r }
+}

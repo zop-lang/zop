@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use melior::{
     Context,
-    dialect::{DialectRegistry, arith, func},
+    dialect::{DialectRegistry, arith, cf, func},
     ir::{
         Block, Location, Module, Region, RegionLike, Type, Value,
         attribute::{FlatSymbolRefAttribute, IntegerAttribute, StringAttribute, TypeAttribute},
@@ -52,6 +52,7 @@ pub(crate) fn with_verified_module<T>(
     context.append_dialect_registry(&registry);
     context.get_or_load_dialect("arith");
     context.get_or_load_dialect("func");
+    context.get_or_load_dialect("cf");
 
     let location = Location::unknown(&context);
     let mut module = Module::new(location);
@@ -245,7 +246,44 @@ impl<'context, 'block, 'hir> ExpressionEmitter<'context, 'block, 'hir> {
             hir::BinaryOperator::Subtract => arith::subi(left, right, self.location),
             hir::BinaryOperator::Multiply => arith::muli(left, right, self.location),
             hir::BinaryOperator::Divide => arith::divsi(left, right, self.location),
-            hir::BinaryOperator::Remainder => arith::remsi(left, right, self.location),
+            hir::BinaryOperator::FloorDivide | hir::BinaryOperator::FloorModulo => {
+                // Guard both operations, including MIN % -1 whose quotient
+                // cannot be represented even though the remainder is zero.
+                let ne = |a, b| {
+                    self.result(arith::cmpi(
+                        self.context,
+                        arith::CmpiPredicate::Ne,
+                        a,
+                        b,
+                        self.location,
+                    ))
+                };
+                let nonzero = ne(right, self.constant(0)?)?;
+                self.block.append_operation(cf::assert(
+                    self.context,
+                    nonzero,
+                    "division by zero",
+                    self.location,
+                ));
+                let lhs = ne(left, self.constant(i64::MIN)?)?;
+                let rhs = ne(right, self.constant(-1)?)?;
+                let valid = self.result(arith::ori(lhs, rhs, self.location))?;
+                self.block.append_operation(cf::assert(
+                    self.context,
+                    valid,
+                    "integer overflow",
+                    self.location,
+                ));
+                let quotient = arith::floordivsi(left, right, self.location);
+                if operator == hir::BinaryOperator::FloorDivide {
+                    quotient
+                } else {
+                    // Only the intermediate product and subtraction wrap.
+                    let product =
+                        self.result(arith::muli(right, self.result(quotient)?, self.location))?;
+                    arith::subi(left, product, self.location)
+                }
+            }
             _ => return unsupported("comparison or boolean operation"),
         };
         self.result(operation).map(Some)

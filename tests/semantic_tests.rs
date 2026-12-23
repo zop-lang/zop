@@ -263,3 +263,20 @@ fn minimum_signed_literals_fit_their_context() {
         matches!(minimum_i64.body.expressions[0].kind, ExpressionKind::Integer(value) if value == i64::MIN as i128)
     );
 }
+
+#[test]
+fn invariant_floor_operations_reject_invalid_literals_before_lowering() {
+    for op in ["//", "%"] {
+        for (ty, expression, message) in [
+            ("i64", format!("x {op} 0"), "division by zero"),
+            ("i64", format!("{} {op} -1", i64::MIN), "integer division overflow"),
+            ("i32", format!("{} {op} -1", i32::MIN), "integer division overflow"),
+            ("f64", format!("x {op} 2.0"), "binary operands have incompatible types"),
+        ] {
+            let source = format!("fn bad x: {ty} -> {ty}\n    {expression}\n");
+            let errors = analyze(&source).expect_err("invalid floor operation");
+            assert!(errors.iter().any(|error| error.message == message), "{errors:?}");
+        }
+    }
+    assert!(analyze("fn bad x: i64 -> i64\n    x / / 2\n").is_err());
+}

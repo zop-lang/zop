@@ -317,6 +317,22 @@ impl<'checker, 'syntax> FunctionContext<'checker, 'syntax> {
             self.checker.error("S0004", "binary operands have incompatible types", span);
             return None;
         };
+        if matches!(operator, hir::BinaryOperator::FloorDivide | hir::BinaryOperator::FloorModulo)
+            && let hir::ExpressionKind::Integer(divisor) = right.kind
+        {
+            if divisor == 0 {
+                self.checker.error("S0009", "division by zero", right.span);
+                return None;
+            }
+            if divisor == -1
+                && let hir::ExpressionKind::Integer(dividend) = left.kind
+                && ((ty == hir::Type::I64 && dividend == i128::from(i64::MIN))
+                    || (ty == hir::Type::I32 && dividend == i128::from(i32::MIN)))
+            {
+                self.checker.error("S0009", "integer division overflow", span);
+                return None;
+            }
+        }
         Some(hir::Expression::new(
             hir::ExpressionKind::Binary { operator, left: Box::new(left), right: Box::new(right) },
             ty,
@@ -458,7 +474,8 @@ fn arithmetic_result(operator: syntax::BinaryOperator) -> bool {
             | syntax::BinaryOperator::Subtract
             | syntax::BinaryOperator::Multiply
             | syntax::BinaryOperator::Divide
-            | syntax::BinaryOperator::Remainder
+            | syntax::BinaryOperator::FloorDivide
+            | syntax::BinaryOperator::FloorModulo
     )
 }
 
@@ -497,7 +514,11 @@ fn binary_type(
         S::Subtract => hir::BinaryOperator::Subtract,
         S::Multiply => hir::BinaryOperator::Multiply,
         S::Divide => hir::BinaryOperator::Divide,
-        S::Remainder => hir::BinaryOperator::Remainder,
+        S::FloorDivide | S::FloorModulo if !matches!(left, hir::Type::I32 | hir::Type::I64) => {
+            return None;
+        }
+        S::FloorDivide => hir::BinaryOperator::FloorDivide,
+        S::FloorModulo => hir::BinaryOperator::FloorModulo,
         S::Matmul => return None,
     };
     let comparison = matches!(

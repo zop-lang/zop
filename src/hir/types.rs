@@ -320,6 +320,9 @@ pub enum BinaryOperator {
     /// Fractional division after operand typing.
     Divide,
 
-    /// Integer remainder after operand typing.
-    Remainder,
+    /// Integer quotient rounded toward negative infinity.
+    FloorDivide,
+
+    /// Paired modulo whose nonzero result has the divisor's sign.
+    FloorModulo,
 }

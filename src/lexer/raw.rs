@@ -180,6 +180,10 @@ pub(super) enum RawToken {
     #[token("/")]
     Slash,
 
+    /// A single floor-division token. Whitespace cannot join two slashes.
+    #[token("//")]
+    DoubleSlash,
+
     /// Percent punctuation.
     #[token("%")]
     Percent,
@@ -270,6 +274,7 @@ impl RawToken {
             Self::Minus => TokenKind::Minus,
             Self::Star => TokenKind::Star,
             Self::Slash => TokenKind::Slash,
+            Self::DoubleSlash => TokenKind::DoubleSlash,
             Self::Percent => TokenKind::Percent,
             Self::At => TokenKind::At,
             Self::Equal => TokenKind::Equal,

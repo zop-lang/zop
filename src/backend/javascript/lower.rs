@@ -201,7 +201,7 @@ impl<'hir> FunctionLowerer<'hir> {
         if ty == hir::Type::I32 {
             return lower_i32_binary(operator, left, right);
         }
-        let operator = binary_operator(operator);
+        let operator = binary_operator(operator)?;
         Ok(ast::Expression::Binary { operator, left: Box::new(left), right: Box::new(right) })
     }
 
@@ -319,12 +319,12 @@ fn lower_i32_binary(
             left: Box::new(left),
             right: Box::new(right),
         })),
-        H::Divide | H::Remainder => Err(lowering_error(
+        H::Divide => Err(lowering_error(
             "J0002",
             "i32 division semantics require a checked JavaScript lowering",
         )),
         _ => Ok(ast::Expression::Binary {
-            operator: binary_operator(operator),
+            operator: binary_operator(operator)?,
             left: Box::new(left),
             right: Box::new(right),
         }),
@@ -339,9 +339,9 @@ fn wrap_i32(expression: ast::Expression) -> ast::Expression {
     }
 }
 
-fn binary_operator(operator: hir::BinaryOperator) -> ast::BinaryOperator {
+fn binary_operator(operator: hir::BinaryOperator) -> BackendResult<ast::BinaryOperator> {
     use hir::BinaryOperator as H;
-    match operator {
+    Ok(match operator {
         H::Or => ast::BinaryOperator::Or,
         H::And => ast::BinaryOperator::And,
         H::Equal => ast::BinaryOperator::StrictEqual,
@@ -354,8 +354,13 @@ fn binary_operator(operator: hir::BinaryOperator) -> ast::BinaryOperator {
         H::Subtract => ast::BinaryOperator::Subtract,
         H::Multiply => ast::BinaryOperator::Multiply,
         H::Divide => ast::BinaryOperator::Divide,
-        H::Remainder => ast::BinaryOperator::Remainder,
-    }
+        H::FloorDivide | H::FloorModulo => {
+            return Err(lowering_error(
+                "J0002",
+                "floor arithmetic requires a checked JavaScript lowering",
+            ));
+        }
+    })
 }
 
 fn supported_type(ty: hir::Type) -> BackendResult<()> {
