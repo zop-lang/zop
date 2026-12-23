@@ -56,12 +56,24 @@ tools/bootstrap-arm64.sh .zop/arm64 --seed .zop
 tools/bootstrap-arm64.sh .zop/arm64 --from .zop/arm64
 ```
 
-The last command needs only the previous Zop frontend, the Zop ARM64
-emitter, the C runtime object, shell tools and the host assembler and
-linker. It rebuilds the frontend, emitter and reference interpreter
-twice. For each tool the HIR, assembly, native object and executable
-must match before installation. The runtime object is an input to this
-proof. An edit to `zop.h` requires a new seed.
+The last command needs two prior executables, `zopc` and `zop-as`, plus
+shell tools and the system assembler and linker. Each generation first
+compiles [runtime.zop](../../bootstrap/runtime.zop), then links the new
+frontend, emitter and interpreter with that runtime. Both generations
+must agree on HIR, assembly and objects for all four inputs and on the
+three final executables. No existing `runtime.o` is copied into the build.
+
+Use `--seed` once when upgrading from a compiler that predates the
+runtime translation mode. Keep that initial MLIR seed available for
+recovery.
+
+The runtime owns process-lifetime allocation, record initialization,
+cells, scoped maps, byte strings, integer formatting, buffered output
+and process entry. Its private `--runtime` mode exposes word and byte
+operations, process state and a fixed set of Darwin library calls to
+this trusted source. Ordinary programs cannot resolve those operations.
+This is a bootstrap boundary. General foreign calls, typed pointers
+and verified unsafe blocks remain language work.
 
 The emitter and interpreter both read the checked instruction stream
 with [tape.zop](../../bootstrap/tape.zop). The bootstrap scripts prepend

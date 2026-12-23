@@ -6,6 +6,8 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Build the ARM64 runtime from Zop in every native bootstrap generation.
+
 - Rebuild the experimental Apple Silicon toolchain with a Zop ARM64 emitter.
   The interpreter now handles records, case tags and distinct words.
 

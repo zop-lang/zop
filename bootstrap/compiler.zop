@@ -212,7 +212,40 @@ fn builtin env: Map, name: str, sig: str
     mlir cat(args, ") -> ", result_type(result))
     mlir "\n"
 
+# Only the trusted runtime translation unit uses system symbols and raw
+# addresses. User calls always resolve in the separate z_ namespace.
+fn runtime -> bool
+    return same option(), "--runtime"
+
+fn symbol name: str -> str
+    if runtime()
+        return name
+    return join "z_", name
+
+fn runtime_builtins -> Map
+    env = table()
+    builtin env, "z_main", "i"
+    builtin env, "rt_state", "i"
+    builtin env, "rt_word", "ii"
+    builtin env, "rt_store", "vii"
+    builtin env, "rt_byte", "ii"
+    builtin env, "rt_store_byte", "vii"
+    builtin env, "rt_pointer", "is"
+    builtin env, "rt_string", "si"
+    builtin env, "rt_errno", "i"
+    builtin env, "calloc", "iii"
+    builtin env, "realloc", "iii"
+    builtin env, "memcpy", "iiii"
+    builtin env, "memcmp", "iiii"
+    builtin env, "strlen", "ii"
+    builtin env, "read", "iiii"
+    builtin env, "write", "iiii"
+    builtin env, "exit", "vi"
+    return env
+
 fn builtins -> Map
+    if runtime()
+        return runtime_builtins()
     env = table()
     builtin env, "z_option", "s"
     builtin env, "z_input", "s"
@@ -280,7 +313,7 @@ fn cat a: str, b: str, c: str -> str
 # source values, local slots and control-flow labels at the same offset.
 # The interpreter consumes the checked stream. It never parses MLIR.
 fn hir -> bool
-    return same option(), "--emit-hir"
+    return same(option(), "--emit-hir") or runtime()
 
 fn mlir text: str
     if not hir()
@@ -401,7 +434,7 @@ fn precedence op: str -> i64
     return 0
 
 fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
-    name = join "z_", slice(s, start, token_end(s, start))
+    name = symbol slice(s, start, token_end(s, start))
     result = lookup env, name
     if size(result) == 0
         error "unknown name", start
@@ -850,8 +883,8 @@ fn block s: str, p: Cell, env: Map, parent: i64 -> bool
 fn function s: str, p: Cell, globals: Map, declare: bool
     pos = get p
     expect s, p, "fn"
-    name = join "z_", identifier(s, p)
-    if same name, "z_literal"
+    name = symbol identifier(s, p)
+    if not runtime() and same(name, "z_literal")
         error "reserved runtime symbol", pos
     env = scope globals
     parens = accept s, p, "("
@@ -942,8 +975,15 @@ fn main -> i64
     mlir "  func.func private @zop_field(i64, i64) -> i64\n"
     globals = builtins()
     program s, globals, true
-    if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 1))) > 0
-        error "expected fn main -> i64", 0
+    if runtime()
+        require lookup(globals, "main"), "i", 0
+        require lookup(globals, argument("main", 1)), "i", 0
+        require lookup(globals, argument("main", 2)), "i", 0
+        if size(lookup(globals, argument("main", 3))) > 0
+            error "runtime main requires argc and argv", 0
+    else
+        if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 1))) > 0
+            error "expected fn main -> i64", 0
     program s, globals, false
     mlir "}\n"
     return 0

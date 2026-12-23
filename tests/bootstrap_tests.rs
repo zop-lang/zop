@@ -280,12 +280,17 @@ fn check_arm64(seed: &Path, dir: &Path) {
     let first = dir.join("arm64");
     let next = dir.join("rebuilt");
     run(Command::new("tools/bootstrap-arm64.sh").arg(&first).arg("--seed").arg(seed));
+    let seed_only = dir.join("seed-only");
+    fs::create_dir(&seed_only).unwrap();
+    for tool in ["zopc", "zop-as"] {
+        fs::copy(first.join(tool), seed_only.join(tool)).unwrap();
+    }
     run(Command::new("tools/bootstrap-arm64.sh")
         .arg(&next)
         .arg("--from")
-        .arg(&first)
+        .arg(&seed_only)
         .env("PATH", "/usr/bin:/bin"));
-    for tool in ["zopc", "zop-as", "zopi"] {
+    for tool in ["zopc", "zop-as", "zopi", "runtime.o"] {
         assert_eq!(
             fs::read(first.join(tool)).unwrap(),
             fs::read(next.join(tool)).unwrap(),
@@ -304,6 +309,7 @@ fn check_arm64(seed: &Path, dir: &Path) {
     check_division(&driver, &next);
     check_shadow(&driver, &next);
     check_arm64_frames(&driver, &next);
+    check_runtime(&driver, &next);
 
     let invalid = next.join("broken.zop");
     fs::write(&invalid, "fn main -> i64\n    missing()\n").unwrap();
@@ -341,4 +347,45 @@ fn pick a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64 -> i64
     assert!(!rejected.status.success());
     assert!(rejected.stdout.is_empty());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("eight arguments"));
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_runtime(driver: &Path, dir: &Path) {
+    use std::fs::File;
+    let source = dir.join("runtime-test.zop");
+    let input = dir.join("input");
+    let exe = dir.join("runtime-test");
+    let bytes = (0..=255u8).cycle().take(65537).collect::<Vec<_>>();
+    fs::write(&input, &bytes).unwrap();
+    fs::write(
+        &source,
+        r#"fn main -> i64
+    s = input()
+    if byte(s, 255) != 255 or not same(option(), "test")
+        return 1
+    write join(slice(s, 0, 4096), slice(s, 4096, size(s)))
+    write number(-9223372036854775808)
+    write number(9223372036854775807)
+    write number(0)
+    return 0
+"#,
+    )
+    .unwrap();
+    run(Command::new(driver).arg("build").arg(&source).arg("-o").arg(&exe));
+    let result = run(Command::new(&exe).arg("test").stdin(File::open(input).unwrap()));
+    let mut expected = bytes;
+    expected.extend_from_slice(format!("{}{}0", i64::MIN, i64::MAX).as_bytes());
+    assert_eq!(result.stdout, expected);
+
+    fs::write(&source, "fn main -> i64\n    rt_word 0\n").unwrap();
+    let rejected = Command::new(driver).arg("emit-hir").arg(&source).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("unknown name"));
+    assert!(rejected.stdout.is_empty());
+
+    fs::write(&source, "fn main -> i64\n    write \"partial\"\n    byte \"x\", 1\n").unwrap();
+    let failed = Command::new(driver).arg("run").arg(&source).output().unwrap();
+    assert_eq!(failed.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("byte index out of range"));
+    assert!(failed.stdout.is_empty());
 }

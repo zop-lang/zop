@@ -1,0 +1,221 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# Darwin ARM64 runtime. Only this trusted translation unit receives the
+# raw address operations and host calls. Objects live for the process.
+
+fn rt_allocate bytes: i64 -> i64
+    if bytes <= 0
+        exit 2
+    state = rt_state()
+    n = (bytes + 7) // 8 * 8
+    cursor = rt_word state
+    left = rt_word state + 8
+    if left < n
+        left = 65536
+        if n > left
+            left = n
+        cursor = calloc 1, left
+        if cursor == 0
+            exit 2
+    rt_store state, cursor + n
+    rt_store state + 8, left - n
+    return cursor
+
+fn z_cell initial: i64 -> i64
+    slot = rt_allocate 8
+    rt_store slot, initial
+    return slot
+
+fn z_get slot: i64 -> i64
+    return rt_word slot
+
+fn z_set slot: i64, value: i64
+    rt_store slot, value
+
+# Records contain a field count and the number initialized so far.
+fn zop_record count: i64 -> i64
+    if count <= 0
+        rt_die "invalid record size"
+    data = rt_allocate 16 + 8 * count
+    rt_store data, count
+    return data
+
+fn zop_init data: i64, i: i64, value: i64
+    if i != rt_word(data + 8) or i >= rt_word(data)
+        rt_die "invalid initialization"
+    rt_store data + 16 + 8 * i, value
+    rt_store data + 8, i + 1
+
+fn zop_field data: i64, i: i64 -> i64
+    if i < 0 or i >= rt_word(data) or rt_word(data) != rt_word(data + 8)
+        rt_die "invalid field"
+    return rt_word data + 16 + 8 * i
+
+# Slices borrow the original byte range. Only literals are NUL terminated.
+fn rt_text data: i64, length: i64 -> str
+    pair = rt_allocate 16
+    rt_store pair, data
+    rt_store pair + 8, length
+    return rt_string pair
+
+fn rt_address s: str -> i64
+    return rt_word rt_pointer(s)
+
+fn z_size s: str -> i64
+    return rt_word rt_pointer(s) + 8
+
+fn z_literal data: i64 -> str
+    return rt_text data, strlen(data)
+
+fn z_same a: str, b: str -> bool
+    return z_size(a) == z_size(b) and memcmp(rt_address(a), rt_address(b), z_size(a)) == 0
+
+fn z_byte s: str, i: i64 -> i64
+    if i < 0 or i >= z_size(s)
+        rt_die "byte index out of range"
+    return rt_byte rt_address(s) + i
+
+fn z_slice s: str, first: i64, last: i64 -> str
+    if first < 0 or last < first or last > z_size(s)
+        rt_die "slice out of range"
+    return rt_text rt_address(s) + first, last - first
+
+fn z_join a: str, b: str -> str
+    if z_size(a) == 0
+        return b
+    if z_size(b) == 0
+        return a
+    n = z_size(a) + z_size(b)
+    data = rt_allocate n
+    memcpy data, rt_address(a), z_size(a)
+    memcpy data + z_size(a), rt_address(b), z_size(b)
+    return rt_text data, n
+
+fn z_number value: i64 -> str
+    # Keep the magnitude negative to include the signed minimum.
+    n = value
+    if n > 0
+        n = -n
+    stop = rt_allocate(20) + 20
+    p = stop
+    while p == stop or n != 0
+        digit = (10 - n % 10) % 10
+        p = p - 1
+        rt_store_byte p, 48 + digit
+        n = (n + digit) // 10
+    if value < 0
+        p = p - 1
+        rt_store_byte p, 45
+    return rt_text p, stop - p
+
+# A scope points to its parent and to the newest binding in this scope.
+fn z_table -> i64
+    return rt_allocate 16
+
+fn z_scope parent: i64 -> i64
+    child = z_table()
+    rt_store child, parent
+    return child
+
+fn z_put scope: i64, key: str, value: str
+    item = rt_allocate 24
+    rt_store item, rt_pointer(key)
+    rt_store item + 8, rt_pointer(value)
+    rt_store item + 16, rt_word(scope + 8)
+    rt_store scope + 8, item
+
+fn z_lookup scope: i64, key: str -> str
+    while scope != 0
+        item = rt_word scope + 8
+        while item != 0
+            if z_same rt_string(rt_word(item)), key
+                return rt_string rt_word(item + 8)
+            item = rt_word item + 16
+        scope = rt_word scope
+    return ""
+
+# EINTR is 4 in the Darwin SDK. Capture errno before any other host call.
+fn rt_interrupted -> bool
+    return rt_errno() == 4
+
+fn z_input -> str
+    capacity = 4096
+    data = rt_allocate capacity
+    used = 0
+    while true
+        n = read 0, data + used, capacity - used
+        if n == 0
+            return rt_text data, used
+        if n < 0
+            if not rt_interrupted()
+                rt_die "stdin read failed"
+        else
+            used = used + n
+            if used == capacity
+                capacity = capacity * 2
+                larger = rt_allocate capacity
+                memcpy larger, data, used
+                data = larger
+    return ""
+
+# Buffer until successful completion. Diagnostics bypass this buffer so
+# a failed translation publishes no partial HIR, assembly or object.
+fn z_write s: str
+    n = z_size s
+    if n == 0
+        return
+    state = rt_state() + 16
+    data = rt_word state
+    used = rt_word state + 8
+    total = used + n
+    if total > rt_word(state + 16)
+        data = realloc data, total * 2
+        if data == 0
+            exit 2
+        rt_store state, data
+        rt_store state + 16, total * 2
+    memcpy data + used, rt_address(s), n
+    rt_store state + 8, total
+
+fn rt_send fd: i64, data: i64, remaining: i64
+    while remaining > 0
+        n = write fd, data, remaining
+        if n <= 0
+            if n == 0 or not rt_interrupted()
+                exit 2
+        else
+            data = data + n
+            remaining = remaining - n
+
+fn rt_diagnostic s: str
+    rt_send 2, rt_address(s), z_size(s)
+
+fn rt_die message: str
+    rt_diagnostic "zop: "
+    rt_diagnostic message
+    rt_diagnostic "\n"
+    exit 2
+
+fn z_error message: str, offset: i64
+    rt_diagnostic "zop: "
+    rt_diagnostic message
+    rt_diagnostic " at byte "
+    rt_diagnostic z_number(offset)
+    rt_diagnostic "\n"
+    exit 1
+
+fn z_option -> str
+    return rt_string rt_word(rt_state() + 40)
+
+fn main argc: i64, argv: i64 -> i64
+    opt = ""
+    if argc > 1
+        opt = z_literal rt_word(argv + 8)
+    state = rt_state()
+    rt_store state + 40, rt_pointer(opt)
+    status = z_main()
+    if status < 0 or status > 255
+        rt_die "exit status out of range"
+    rt_send 1, rt_word(state + 16), rt_word(state + 24)
+    return status
