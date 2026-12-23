@@ -1403,6 +1403,7 @@ dependencies = [
  "hegeltest",
  "logos",
  "melior",
+ "mlir-sys",
  "naga",
  "ryu-js",
  "serde",

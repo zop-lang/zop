@@ -13,6 +13,8 @@ mod mlir;
 mod scalar;
 mod translate;
 
+pub use translate::mlir_object;
+
 pub use cranelift::{JitArtifact, compile_jit, compile_object};
 pub use javascript::javascript_text;
 pub use mlir::mlir_text;
