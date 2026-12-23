@@ -226,8 +226,11 @@ With this entry signature, every call to `write`, `input`, `option` or
 `error` requires an `Io` first argument. Only process entry creates one.
 Helpers receive it explicitly. The frontend checks it before lowering the
 call to the existing stream ABI. This prototype has one process capability
-and no public filesystem or process API. The reference interpreter supports
-output. Use native execution for standard input.
+and a [read-only file API](stdlib.md#experimental-library). Use
+`from std.io import read_file` and pass the entry capability. Relative
+paths start at the program's working directory. Errors stop the process.
+The reference interpreter supports output. Use native execution for
+standard input and files.
 
 Older bootstrap programs still use `fn main -> i64` and implicit streams.
 The new signature is an opt-in check while those programs migrate.

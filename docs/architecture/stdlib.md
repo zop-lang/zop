@@ -8,6 +8,38 @@ explicit capabilities.
 > **Status:** This page defines target semantics. The Rust bootstrap does not
 > implement Zop modules or a Zop standard library yet.
 
+## Experimental library
+
+Both self-hosted drivers install these source modules in `lib/` beside the
+compiler. Their names are reserved. A local file cannot override them.
+Run `zopc --library` to list the bundled modules.
+
+| Module | Implemented operations |
+| --- | --- |
+| [math](../../bootstrap/math.zop) | Two-argument `i64` `min` and `max` |
+| [core.text](../../bootstrap/core.text.zop) | `starts_with`, `ends_with` and ASCII whitespace `trim` on byte strings |
+| [std.mem](../../bootstrap/std.mem.zop) | `StringList`, `new_list`, `push`, `length` and `join_with` |
+| [std.io](../../bootstrap/std.io.zop) | `read_file io, path` for a complete file, including embedded zero bytes |
+
+```zop
+from core.text import trim
+from std.io import read_file
+
+fn main io: Io -> i64
+    contents = read_file io, "message.txt"
+
+    write io, trim(contents)
+    write io, "\n"
+
+    0
+```
+
+Run file programs with `run` or `build`. The interpreter rejects file
+reads before native execution in `shadow`. The [in-memory example](../../examples/library.zop)
+works in all three modes. Storage lives for the process. Lists share their
+state when copied. The production ownership and recoverable error APIs
+below are still planned.
+
 ## Boundary
 
 The distribution has three rings:

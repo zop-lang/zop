@@ -12,8 +12,7 @@ use crate::{
     source::Span,
     syntax::{Block, Expression, ExpressionKind as E, Module, TypeBody},
 };
-use lsp_types::{SemanticTokenType as Role, SymbolKind};
-use serde_json::json;
+use lsp_types::{DocumentSymbol, SemanticTokenType as Role, SymbolKind};
 use std::collections::HashMap;
 
 /// Lexically visible declaration tokens keyed by spelling.
@@ -22,12 +21,17 @@ type Scope = HashMap<String, usize>;
 pub(crate) fn resolve(doc: &mut Document, module: &Module) {
     let mut globals = Scope::new();
     for import in &module.imports {
-        // An imported name navigates to its binding in this buffer. The
-        // syntax-only server never opens another file on the client's behalf.
         let first = doc.first(import.span);
-        doc.marks[first + 1].role = Role::NAMESPACE;
+        let segments = import.module.split('.').count();
+        for mark in &mut doc.marks[first + 1..=first + segments] {
+            mark.role = Role::NAMESPACE;
+        }
         for (i, name) in import.names.iter().enumerate() {
-            let index = first + 3 + i;
+            let index = first + segments + 2 + i;
+            // Bundled names must never resolve to a shadowing sibling.
+            if segments == 1 && import.module != "math" {
+                doc.imports.insert(index, import.module.clone());
+            }
             doc.declare(index, Role::FUNCTION);
             globals.insert(name.clone(), index);
         }
@@ -49,7 +53,7 @@ pub(crate) fn resolve(doc: &mut Document, module: &Module) {
             SymbolKind::FUNCTION,
         );
     }
-    doc.symbols.sort_by_key(|s| s["range"]["start"]["line"].as_u64());
+    doc.symbols.sort_by_key(|s| s.range.start);
     for ty in &module.types {
         let mut cursor = doc.first(ty.span) + 2;
         // Comments are editor tokens, but never part of the parser's member list.
@@ -115,8 +119,17 @@ impl Document {
         let index = self.first(span) + 1;
         self.declare(index, role);
         scope.insert(name.into(), index);
-        self.symbols.push(json!({"name":name,"kind":kind,"range":self.range(span),
-            "selectionRange":self.range(self.marks[index].span)}));
+        #[allow(deprecated)] // The protocol struct still requires an explicit deprecated field.
+        self.symbols.push(DocumentSymbol {
+            name: name.into(),
+            kind,
+            range: self.range(span),
+            selection_range: self.range(self.marks[index].span),
+            detail: None,
+            tags: None,
+            deprecated: None,
+            children: None,
+        });
     }
 
     fn declare(&mut self, index: usize, role: Role) {

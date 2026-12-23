@@ -6,6 +6,9 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Use the first bundled Zop modules for integer bounds, byte strings,
+  lists and explicit file reads. Navigate between open sibling modules.
+
 - Import sibling modules transitively and share records, distinct words
   and case types without merging unrelated scopes.
 

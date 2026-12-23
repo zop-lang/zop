@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+fn rt_cstr s: str -> i64
+    n = z_size s
+    data = rt_allocate n + 1
+    memcpy data, rt_address(s), n
+    rt_store_byte data + n, 0
+
+    return data
+
+fn rt_contents path: str -> str
+    name = rt_cstr path
+    if strlen(name) != z_size(path)
+        rt_die "invalid file path"
+
+    fd = open name, 0
+    if fd >= 2147483648 or fd < 0
+        rt_die z_join("cannot open ", path)
+
+    text = rt_read fd, z_join("cannot read ", path)
+    if close(fd) != 0
+        rt_die "cannot close file"
+
+    return text
+
+fn zop_read_file io: i64, path: str -> str
+    if io != 0
+        rt_die "invalid Io capability"
+
+    return rt_contents path

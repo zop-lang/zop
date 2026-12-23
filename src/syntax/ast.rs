@@ -26,7 +26,7 @@ pub struct Module {
 /// A selection of functions from one sibling module.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Import {
-    /// Identifier resolved relative to the source directory.
+    /// Sibling or bundled module spelling, including the optional namespace.
     pub module: String,
     /// Bindings in source order, without wildcard expansion.
     pub names: Vec<String>,

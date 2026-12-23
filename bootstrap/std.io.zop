@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# Only this module can bind the host reader. Paths are relative to the
+# running program's working directory.
+fn read_file io: Io, path: str -> str
+    host_read io, path

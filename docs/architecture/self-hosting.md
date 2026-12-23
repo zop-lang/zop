@@ -86,6 +86,10 @@ Only trusted translation modes can use raw addresses. The private
 cannot resolve those operations. General foreign calls, typed pointers and
 the public `Io` interface remain language work.
 
+The driver installs the [bundled library](stdlib.md#experimental-library)
+beside the tools. The first upgrade to the file API needs a fresh seed or
+the two-tool recovery command so the new runtime includes `files.zop`.
+
 The native driver launches sibling tools directly with argument vectors.
 `shadow` hands the same checked HIR to the interpreter and emitter. A missing
 tool fails the command. The default `zop` driver still uses MLIR and Cranelift.

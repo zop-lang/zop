@@ -147,6 +147,51 @@ fn dispatch program: Program, name: str, args: Map, depth: i64 -> str
     if same name, "z_join"
         return join lookup(args, "0"), lookup(args, "1")
 
+    if same name, "z_byte"
+        return number byte(lookup(args, "0"), decimal(lookup(args, "1")))
+    if same name, "z_slice"
+        return slice lookup(args, "0"), decimal(lookup(args, "1")), decimal(lookup(args, "2"))
+
+    # The decreasing instruction budget gives each allocation a unique
+    # identity, including repeated calls from the same loop or function.
+    if same name, "z_cell"
+        handle = join "c", number(get(program.budget))
+        put program.records, handle, lookup(args, "0")
+
+        return handle
+
+    if same name, "z_get"
+        return lookup program.records, lookup(args, "0")
+    if same name, "z_set"
+        put program.records, lookup(args, "0"), lookup(args, "1")
+        return ""
+
+    if same name, "z_table"
+        return join "m", number(get(program.budget))
+    if same name, "z_scope"
+        handle = join "m", number(get(program.budget))
+        put program.records, handle, lookup(args, "0")
+
+        return handle
+
+    if same name, "z_put"
+        # An empty string still shadows a binding in the parent.
+        key = join lookup(args, "0"), join(":", lookup(args, "1"))
+        put program.records, key, join(":", lookup(args, "2"))
+        return ""
+
+    if same name, "z_lookup"
+        current = lookup args, "0"
+        key = join ":", lookup(args, "1")
+        while size(current) > 0
+            value = lookup program.records, join(current, key)
+            if size(value) > 0
+                return slice value, 1, size(value)
+
+            current = lookup program.records, current
+
+        return ""
+
     if size(lookup(program.labels, name)) == 0
         error join("unsupported HIR call ", name), 0
 

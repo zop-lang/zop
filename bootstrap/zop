@@ -30,7 +30,10 @@ if [[ -s $tmp/imports ]]; then
     root=$(dirname -- "$2")
     while [[ -s $tmp/imports ]]; do
         while IFS= read -r module; do
-            path="$root/$module.zop"
+            case "$module" in
+                @*) path="$dir/lib/${module#@}.zop" ;;
+                *) path="$root/$module.zop" ;;
+            esac
             if [[ ! -f $path || -L $path ]]; then
                 echo "cannot open module $path" >&2
                 exit 1

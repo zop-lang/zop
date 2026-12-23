@@ -272,8 +272,6 @@ fn runtime_builtins -> Map
         builtin env, "unlink", "ii"
         builtin env, "rmdir", "ii"
         builtin env, "rename", "iii"
-        builtin env, "open", "iii"
-        builtin env, "close", "ii"
 
         builtin env, "posix_spawn_file_actions_init", "ii"
         builtin env, "posix_spawn_file_actions_addopen", "iiiiii"
@@ -300,6 +298,8 @@ fn runtime_builtins -> Map
     builtin env, "memcpy", "iiii"
     builtin env, "memcmp", "iiii"
     builtin env, "strlen", "ii"
+    builtin env, "open", "iii"
+    builtin env, "close", "ii"
     builtin env, "read", "iiii"
     builtin env, "write", "iiii"
     builtin env, "exit", "vi"
@@ -1203,6 +1203,28 @@ fn program s: str, start: i64, globals: Map, registry: Map, declare: bool
         else
             function s, p, globals, registry, declare
 
+# The compiler owns the module list for both installation and resolution.
+fn library index: i64 -> str
+    if index == 0
+        return "math"
+    if index == 1
+        return "core.text"
+    if index == 2
+        return "std.mem"
+    if index == 3
+        return "std.io"
+
+    return ""
+
+fn module_path name: str -> str
+    i = 0
+    while size(library(i)) > 0
+        if same library(i), name
+            return join "@", name
+        i = i + 1
+
+    return name
+
 # Only the compiler parses imports. Drivers fetch the sibling files named
 # by --imports and supply their bytes in that same order.
 fn imports s: str, p: Cell, names: Map -> i64
@@ -1215,6 +1237,11 @@ fn imports s: str, p: Cell, names: Map -> i64
 
         take s, p
         name = identifier s, p
+        if accept s, p, "."
+            name = cat name, ".", identifier(s, p)
+            if same(module_path(name), name)
+                error "unknown bundled module", get(p)
+
         if size(lookup(names, name)) > 0
             error "duplicate module", get(p)
         put names, name, "seen"
@@ -1230,7 +1257,7 @@ fn imports s: str, p: Cell, names: Map -> i64
         end_line s, p
 
         if same option(), "--imports"
-            event name
+            event module_path(name)
         count = count + 1
 
     return count
@@ -1321,7 +1348,7 @@ fn discover graph: Modules, files: str, listing: bool
     if not listing and i < total
         error "missing module data", size(files)
     while i < total
-        event lookup(queue, number(i))
+        event module_path(lookup(queue, number(i)))
         i = i + 1
 
 fn bind_module dep: str, graph: Modules, names: Map, registry: Map, prefix: str, pos: i64
@@ -1368,6 +1395,10 @@ fn resolve_module graph: Modules, unit: str, root: Map, depth: i64
     count = imports source, p, names
     env = module_scope graph, unit, root
     registry = graph.base
+    if same unit, "std.io"
+        builtin registry, "zop_read_file", "sos"
+        put registry, cat("link:", lookup(env, "module:prefix"), "z_host_read"), "zop_read_file"
+
     if same unit, ":"
         registry = root
 
@@ -1386,6 +1417,14 @@ fn resolve_module graph: Modules, unit: str, root: Map, depth: i64
 
 fn main -> i64
     mode = option()
+    if same mode, "--library"
+        index = 0
+        while size(library(index)) > 0
+            event library(index)
+            index = index + 1
+
+        return 0
+
     bundle = same(mode, "--bundle-hir") or same(mode, "--bundle-mlir")
     files = input()
     if same mode, "--imports"

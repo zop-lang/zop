@@ -234,6 +234,42 @@ fn check_types(zop: &Path, dir: &Path) {
     }
 }
 
+fn check_library(zop: &Path, dir: &Path) {
+    let entry = dir.join("library.zop");
+    let input = dir.join("input bytes");
+    fs::write(&input, b"hello\0world\n").unwrap();
+    let copy = "from std.io import read_file\n\nfn main io: Io -> i64\n    write io, read_file(io, \"input bytes\")\n\n    0\n";
+    fs::write(&entry, copy).unwrap();
+    let bytes = run(Command::new(zop).current_dir(dir).arg("run").arg(&entry));
+    assert_eq!(bytes.stdout, b"hello\0world\n");
+
+    // Reference execution must never repeat a filesystem operation.
+    let refused = Command::new(zop).current_dir(dir).arg("shadow").arg(&entry).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("unsupported HIR call zop_read_file")
+    );
+
+    fs::write(&entry, copy.replace("read_file(io,", "read_file(0,")).unwrap();
+    let forged = Command::new(zop).arg("emit-hir").arg(&entry).output().unwrap();
+    assert!(!forged.status.success());
+    assert!(String::from_utf8_lossy(&forged.stderr).contains("expected Io"));
+
+    fs::write(&entry, copy.replace("read_file(io,", "host_read(io,")).unwrap();
+    let private = Command::new(zop).arg("emit-hir").arg(&entry).output().unwrap();
+    assert!(!private.status.success());
+    assert!(String::from_utf8_lossy(&private.stderr).contains("unknown name"));
+
+    // Child scopes may shadow a parent value with the empty string.
+    fs::write(&entry, "fn main -> i64\n    outer = table()\n    put outer, \"key\", \"parent\"\n\n    inner = scope outer\n    write lookup(inner, \"key\")\n    put inner, \"key\", \"\"\n    write lookup(inner, \"key\")\n\n    0\n").unwrap();
+    assert_eq!(run(Command::new(zop).arg("shadow").arg(&entry)).stdout, b"parent");
+    assert_eq!(
+        run(Command::new(zop).args(["shadow", "examples/library.zop"])).stdout,
+        b"result 42\n"
+    );
+}
+
 fn check_module_graph(driver: &Path, dir: &Path) {
     // Both imports reach the same Point definition. One module returns it
     // and the other accepts it as an argument.
@@ -286,6 +322,7 @@ fn check_module_graph(driver: &Path, dir: &Path) {
 
 fn check_modules(driver: &Path, dir: &Path) {
     check_module_graph(driver, dir);
+    check_library(driver, dir);
     let entry = dir.join("import test.zop");
     fs::write(
         dir.join("a.zop"),
@@ -575,7 +612,7 @@ fn check_native_rebuild(driver: &Path, dir: &Path) {
     assert!(String::from_utf8_lossy(&failed.stderr).contains("bootstrap mismatch in zop-as.s"));
     assert!(failed.stdout.is_empty());
     assert_eq!(fs::read(out.join("zop-as")).unwrap(), installed);
-    assert_eq!(fs::read_dir(out).unwrap().count(), 5);
+    assert_eq!(fs::read_dir(out).unwrap().count(), 6);
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

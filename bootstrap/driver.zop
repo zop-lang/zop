@@ -3,14 +3,6 @@
 
 # Trusted Darwin driver, compiled together with runtime.zop. Pass arguments
 # directly to posix_spawn. Neither source nor output paths are shell input.
-fn rt_cstr s: str -> i64
-    n = z_size s
-    data = rt_allocate n + 1
-    memcpy data, rt_address(s), n
-    rt_store_byte data + n, 0
-
-    return data
-
 fn rt_directory path: str -> str
     i = z_size path
     while i > 0 and z_byte(path, i - 1) != 47
@@ -105,17 +97,6 @@ fn rt_spawn args: i64, source: str, output: str, errors: str -> i64
         return 128 + signal
     return value // 256 % 256
 
-fn rt_contents path: str -> str
-    fd = open rt_cstr(path), 0
-    if fd >= 2147483648 or fd < 0
-        rt_die z_join("cannot open ", path)
-
-    text = rt_read fd, z_join("cannot read ", path)
-    if close(fd) != 0
-        rt_die "cannot close comparison file"
-
-    return text
-
 # Only the driver and its final child inherit this stricter CPU limit.
 fn rt_limit
     limit = rt_allocate 16
@@ -180,7 +161,11 @@ fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: 
                 start = i
                 while z_byte(names, i) != 10
                     i = i + 1
-                path = z_join root, z_join(z_slice(names, start, i), ".zop")
+                dir = root
+                if z_byte(names, start) == 64
+                    dir = z_join tools, "lib/"
+                    start = start + 1
+                path = z_join dir, z_join(z_slice(names, start, i), ".zop")
 
                 # Darwin O_NOFOLLOW | O_NONBLOCK prevents following a sibling
                 # symlink or blocking on an unopened pipe.

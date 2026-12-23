@@ -69,8 +69,9 @@ compares the native program's standard output byte for byte and checks its
 status. On Apple Silicon, `zop-arm64 shadow` shares a single HIR file
 between the interpreter and ARM64 emitter. Both drivers publish the output
 only on agreement. Run them on deterministic fixtures. The reference path supports scalar arithmetic, conditionals,
-loops, recursion, records, distinct words, case tags, string literals, `write`, `number`, `size`, `same` and
-`join`. Its limits are one million instructions and 128 nested calls.
+loops, recursion, records, distinct words, case tags, byte strings, cells,
+scoped maps and buffered writes. Its limits are one million instructions
+and 128 nested calls.
 
 For self-hosted programs, signed overflow and division by zero report
 `IntegerOverflow` or `DivideByZero` at the operator's byte offset. Both
@@ -80,8 +81,8 @@ return of 101 without a diagnostic is still a successful comparison.
 The freestanding Rust JIT and object APIs keep their hardware traps.
 
 A disagreement, missing tool, unsupported reference operation or exhausted
-budget fails the comparison. The interpreter cannot yet certify arbitrary
-I/O, cells, maps or compiler self-builds. Normal `run` and `build` always
+budget fails the comparison. File reads, arbitrary I/O and compiler
+self-builds remain outside the reference path. Normal `run` and `build` always
 use native code.
 
 ### Criteria for replacing a backend
