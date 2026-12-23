@@ -6,6 +6,13 @@ central processing unit (CPU) machine code. Rust owns this layer because
 Cranelift's supported interface is a Rust application programming interface
 (API). Melior provides Rust access to MLIR.
 
+## Self-hosted frontend
+
+The experimental frontend sends textual MLIR to `zop-codegen`. It verifies
+the module and uses the same Cranelift translator as the Rust compiler.
+The [native boundary](self-hosting.md#native-boundary) describes the
+additional control flow, runtime symbols and checked arithmetic.
+
 ## Implemented bootstrap
 
 The current backend consumes the verified in-memory MLIR module. It translates

@@ -27,6 +27,24 @@ The semantic oracle, tensor corpus, ownership checker, effect system, and
 graphics processing unit (GPU) execution suite below are release gates. They
 are not implemented yet.
 
+## Native differential tests
+
+For a quick check, run `cargo test --locked --test scalar_differential invariant_generated`.
+Hegel generates 100 expressions by default and checks the JIT against Rust.
+Set `HEGEL_TEST_CASES` for a longer run. On failure, Hegel shrinks the
+expression and prints a replay attribute. Keep the smallest failing Zop
+program as a regression test.
+
+Omit the filter to run the fixed corpus too. It requires `clang` and
+`clang++` on the path. C17 and C++20 callers each link the emitted object,
+evaluate the expression themselves, and compare both answers with Rust.
+
+The corpus covers every pair of signed bytes, plus 16-bit endpoints and
+separate full-width call cases. Each intermediate must fit in `i64`. Remainder
+uses a nonnegative dividend and a positive divisor. Overflow traps, floor
+division, and mixed-sign modulo require Zop's own [numeric rules](numerics.md)
+as the reference.
+
 ## Semantic oracle
 
 A planned small interpreter will define the behavior of restricted MLIR

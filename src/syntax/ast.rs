@@ -246,6 +246,14 @@ pub enum ExpressionKind {
         else_block: Option<Block>,
     },
 
+    /// Reevaluate the condition before each iteration.
+    While {
+        /// Boolean expression evaluated in the enclosing scope.
+        condition: Box<Expression>,
+        /// Statements executed while the condition holds.
+        body: Block,
+    },
+
     /// Early function exit.
     Return(
         /// Returned value, or absence for a unit return.

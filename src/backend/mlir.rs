@@ -46,7 +46,8 @@ pub(super) fn with_module<T>(
     register_all_dialects(&registry);
     let context = Context::new();
     context.append_dialect_registry(&registry);
-    context.load_all_available_dialects();
+    context.get_or_load_dialect("arith");
+    context.get_or_load_dialect("func");
 
     let location = Location::unknown(&context);
     let module = Module::new(location);

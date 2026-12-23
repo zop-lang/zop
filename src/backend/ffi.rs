@@ -1,16 +1,39 @@
 // Copyright (c) 2024 Windsor Nguyen.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The only unsafe boundary in the initial just-in-time compiler.
+//! Checked foreign MLIR strings and native just-in-time invocation.
 //!
-//! Safe artifact code checks names, result types, and arity before entering this module.
+//! Keep length checks and executable pointer casts at their respective ABI boundaries.
 
-#![expect(
-    unsafe_code,
-    reason = "executable JIT pointers are called only through this isolated boundary"
-)]
+#![expect(unsafe_code, reason = "raw MLIR string views and JIT entry points are isolated here")]
+
+use melior::ir::{
+    Attribute,
+    attribute::{AttributeLike, FlatSymbolRefAttribute},
+};
 
 use super::error::{BackendResult, backend_error};
+
+/// Read the complete attribute including a possible final NUL. Melior's
+/// string accessor strips that byte and assumes nonempty, valid UTF-8.
+pub(super) fn text<'c>(attribute: Attribute<'c>) -> BackendResult<&'c str> {
+    let raw = if attribute.is_string() {
+        // SAFETY: The string attribute type was checked above.
+        unsafe { mlir_sys::mlirStringAttrGetValue(attribute.to_raw()) }
+    } else {
+        let symbol = FlatSymbolRefAttribute::try_from(attribute)
+            .map_err(|e| backend_error("B0002", e.to_string()))?;
+        // SAFETY: The typed handle identifies a flat symbol reference.
+        unsafe { mlir_sys::mlirFlatSymbolRefAttrGetValue(symbol.to_raw()) }
+    };
+    if raw.length == 0 {
+        return Err(backend_error("B0002", "empty MLIR symbol or data attribute"));
+    }
+    // SAFETY: The MLIR context owns these immutable bytes for 'c. Its
+    // length-delimited, nonempty view does not require a terminator.
+    let bytes = unsafe { std::slice::from_raw_parts(raw.data.cast(), raw.length) };
+    std::str::from_utf8(bytes).map_err(|error| backend_error("B0002", error.to_string()))
+}
 
 /// Invoke executable memory through the bootstrap's scalar calling convention.
 ///

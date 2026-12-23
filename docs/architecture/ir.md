@@ -23,6 +23,13 @@ code.
 
 <!-- markdownlint-enable MD013 -->
 
+## Self-hosted frontend
+
+The [Zop frontend](self-hosting.md#native-boundary) writes MLIR to a separate
+native code generator. Its verified control-flow blocks and the Rust
+frontend's in-memory modules share one Cranelift translator. The translator
+borrows MLIR blocks and maps their values directly to Cranelift registers.
+
 ## Implemented bootstrap
 
 The current path emits an in-memory MLIR module with `func` and `arith`

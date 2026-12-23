@@ -535,6 +535,7 @@ fn contains_return(expression: &syntax::Expression) -> bool {
             contains_return(callee)
                 || arguments.iter().any(|argument| contains_return(&argument.value))
         }
+        E::While { condition, body } => contains_return(condition) || block_contains_return(body),
         E::If { condition, then_block, else_block } => {
             contains_return(condition)
                 || block_contains_return(then_block)

@@ -34,6 +34,31 @@ quick to learn.
 - Explicit central processing unit (CPU) and graphics processing unit (GPU)
   targets built on Multi-Level Intermediate Representation (MLIR).
 
+## Run the self-hosted compiler
+
+The [experimental compiler](bootstrap/compiler.zop) reads a single Zop file
+and emits MLIR. Cranelift generates the native object and Clang links it.
+The first build uses Rust 1.95 and LLVM/MLIR 22 as described below.
+
+```sh
+tools/bootstrap.sh
+.zop/zop run examples/fibonacci.zop
+.zop/zop emit-mlir examples/fibonacci.zop
+.zop/zop build examples/fibonacci.zop -o fib
+./fib
+```
+
+After editing the compiler, rebuild with the installed compiler and Clang.
+This command needs no Rust toolchain.
+
+```sh
+tools/bootstrap.sh .zop --from .zop
+```
+
+The build checks that stages 2 and 3 produce identical MLIR, object files and
+executables before installing the compiler. The [bootstrap guide](docs/architecture/self-hosting.md)
+describes the supported subset and the remaining production gates.
+
 ## Architecture
 
 The target compiler uses MLIR for tensor optimization and Cranelift for native
@@ -59,11 +84,15 @@ generation. The JavaScript slice accepts exact `i32`, `f64`,
 only host `fn` code over `i64` while the contracts for tensors, ownership,
 effects, errors, and GPU kernels mature.
 
-Building requires Rust 1.95 and LLVM/MLIR 22. On macOS, `brew install llvm`
-provides the required toolchain.
+Building the Rust seed requires Rust 1.95 and LLVM/MLIR 22.
 
 ```sh
-cargo test --all-targets
+# macOS with the llvm@22 Homebrew formula
+prefix="$(brew --prefix llvm@22)"
+export LLVM_CONFIG_PATH="$prefix/bin/llvm-config"
+export MLIR_SYS_220_PREFIX="$prefix" TABLEGEN_220_PREFIX="$prefix"
+
+cargo test --locked --all-targets
 cargo run -- javascript benchmarks/javascript/affine.zop affine.mjs
 cargo run -- mlir examples/answer.zop
 cargo run -- object examples/answer.zop answer.o

@@ -1,0 +1,184 @@
+// Copyright (c) 2024 Windsor Nguyen.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Exercise the bootstrap as a user would, from the stage-zero binary to
+//! compiling new programs with the independently rebuilt Zop compiler.
+
+use std::{
+    fs,
+    path::Path,
+    process::{self, Command, Output},
+};
+
+#[test]
+fn invariant_self_hosting_reaches_a_fixed_point_and_runs_new_programs() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bootstrap-{}", process::id()));
+    fs::create_dir(&dir).unwrap();
+    run(Command::new("tools/bootstrap.sh").arg(&dir).args([
+        "--seed",
+        env!("CARGO_BIN_EXE_zop"),
+        env!("CARGO_BIN_EXE_zop-codegen"),
+    ]));
+
+    // An installed compiler must also rebuild itself after the Rust seed is gone.
+    let next = dir.join("next");
+    run(Command::new("tools/bootstrap.sh").arg(&next).arg("--from").arg(&dir));
+    assert_eq!(fs::read(dir.join("zopc")).unwrap(), fs::read(next.join("zopc")).unwrap());
+
+    let zop = next.join("zop");
+    let ir = run(Command::new(&zop).args(["emit-mlir", "examples/fibonacci.zop"]));
+    let ir = String::from_utf8(ir.stdout).unwrap();
+    for operation in ["func.func @z_fib", "cf.cond_br", "arith.addi", "func.call @z_fib"] {
+        assert!(ir.contains(operation), "missing {operation}");
+    }
+    let output = run(Command::new(&zop).args(["run", "examples/fibonacci.zop"]));
+    assert_eq!(output.stdout, b"0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n");
+    // Check a source the two native pipelines share, including a command-style call.
+    let example = include_str!("../examples/answer.zop");
+    let module = zop::frontend::analyze(example).unwrap();
+    let native = zop::backend::compile_jit(&module).unwrap().invoke_i64("answer", &[]).unwrap();
+    assert_eq!(native, 42);
+    let path = dir.join("answer.zop");
+    fs::write(&path, format!("{example}\nfn main -> i64\n    write(number(answer()))\n    0\n"))
+        .unwrap();
+    assert_eq!(run(Command::new(&zop).arg("run").arg(path)).stdout, native.to_string().as_bytes());
+    check_execution(&zop, &dir);
+    check_division(&zop, &dir);
+    check_rejections(&zop, &dir);
+
+    // A missing code generator must leave an existing executable alone.
+    fs::remove_file(next.join("zop-codegen")).unwrap();
+    let destination = dir.join("previous");
+    fs::write(&destination, b"previous").unwrap();
+    let result = Command::new(&zop)
+        .args(["build", "examples/fibonacci.zop", "-o"])
+        .arg(&destination)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("zop-codegen"));
+    assert_eq!(fs::read(destination).unwrap(), b"previous");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn run(command: &mut Command) -> Output {
+    let output = command.output().unwrap();
+    assert!(output.status.success(), "{command:?}: {}", String::from_utf8_lossy(&output.stderr));
+    output
+}
+
+fn check_execution(zop: &Path, dir: &Path) {
+    let source = dir.join("caller.zop");
+    let program = dir.join("caller");
+    fs::write(
+        &source,
+        r#"fn main -> i64
+    counter = cell(0)
+    if false and advance(counter) == 0
+        return 1
+    if true or advance(counter) == 0
+        write(number(subtract(advance(counter), advance(counter))))
+    write("\n")
+    if get(counter) != 2
+        return 1
+    write(number(-9223372036854775808))
+    write("\n")
+    if even(12)
+        write("even\n")
+    else
+        return 1
+    return 0
+
+fn subtract left: i64, right: i64 -> i64
+    left - right
+
+fn advance counter: Cell -> i64
+    set(counter, get(counter) + 1)
+    return get(counter)
+
+fn even n: i64 -> bool
+    if n == 0
+        return true
+    return odd(n - 1)
+
+fn odd n: i64 -> bool
+    if n == 0
+        return false
+    return even(n - 1)
+"#,
+    )
+    .unwrap();
+    run(Command::new(zop).arg("build").arg(&source).arg("-o").arg(&program));
+    let result = run(&mut Command::new(&program));
+    assert_eq!(result.stdout, b"-1\n-9223372036854775808\neven\n");
+}
+
+// Verify the mathematical identity at a wider width. Rust's signed division
+// rounds in a different direction for negative non-integral quotients.
+fn check_division(zop: &Path, dir: &Path) {
+    let source = dir.join("floor.zop");
+    fs::write(
+        &source,
+        r#"fn pair a: i64, b: i64
+    write(number(a // b))
+    write(" ")
+    write(number(a % b))
+    write("\n")
+
+fn main -> i64
+    a = -128
+    while a < 128
+        b = -128
+        while b < 128
+            if b != 0
+                pair(a, b)
+            b = b + 1
+        a = a + 1
+    pair(-9223372036854775808, 3)
+    pair(9223372036854775807, -9223372036854775808)
+    return 0
+"#,
+    )
+    .unwrap();
+
+    let output = run(Command::new(zop).arg("run").arg(source));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let mut rows = text.lines();
+    let values = i8::MIN..=i8::MAX;
+    let pairs = values.clone().flat_map(|a| {
+        values.clone().filter(|&b| b != 0).map(move |b| (i64::from(a), i64::from(b)))
+    });
+    for (a, b) in pairs.chain([(i64::MIN, 3), (i64::MAX, i64::MIN)]) {
+        let (q, r) = rows.next().unwrap().split_once(' ').unwrap();
+        let q = i128::from(q.parse::<i64>().unwrap());
+        let r = i128::from(r.parse::<i64>().unwrap());
+        let b = i128::from(b);
+        assert_eq!(i128::from(a), b * q + r, "{a} // {b}");
+        assert!(r.abs() < b.abs() && (r == 0 || r.signum() == b.signum()), "{a} % {b} = {r}");
+    }
+    assert_eq!(rows.next(), None);
+}
+
+fn check_rejections(zop: &Path, dir: &Path) {
+    let source = dir.join("invalid.zop");
+    let deep = format!("{}0{}", "(".repeat(10_000), ")".repeat(10_000));
+    for (body, diagnostic) in [
+        ("missing()", "unknown name"),
+        ("if 1\n        return 1\n    return 0", "expected bool"),
+        ("x = 1\n    x = false\n    return 0", "expected i64"),
+        ("if true\n        x = 1\n    return x", "unknown name"),
+        ("false = 1\n    return 0", "reserved name"),
+        ("number()", "expected expression"),
+        ("9223372036854775808", "integer out of range"),
+        ("x = 1", "missing return"),
+        ("return 0\n    write(\"later\")", "unreachable statement"),
+        (&deep, "nesting limit"),
+    ] {
+        fs::write(&source, format!("fn main -> i64\n    {body}\n")).unwrap();
+        let output = Command::new(zop).arg("emit-mlir").arg(&source).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{diagnostic}");
+        assert!(output.stdout.is_empty(), "published partial code for {diagnostic}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains(diagnostic) && error.contains("at byte"), "{error}");
+    }
+}

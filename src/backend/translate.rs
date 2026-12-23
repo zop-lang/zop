@@ -1,234 +1,362 @@
 // Copyright (c) 2024 Windsor Nguyen.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Verified Multi-Level Intermediate Representation (MLIR) to the restricted
-//! Cranelift input intermediate representation.
+//! Lower verified scalar MLIR directly into Cranelift.
 //!
-//! Unknown operations stop here before machine-code construction.
-//! Translation admits one verified scalar block, assigns stable values, and
-//! converts each allowed operation exactly once.
+//! 1. Collect signatures and immutable data before resolving any calls.
+//! 2. Allocate every control-flow block before translating its predecessors.
+//! 3. Let Cranelift's variable builder construct SSA for nonescaping scalar
+//!    slots. Seal after the last back edge, so loop-carried values are known.
 
+use std::{collections::HashMap, ffi::c_void};
+
+use cranelift_codegen::ir::{self, InstBuilder, TrapCode, condcodes::IntCC, types};
+use cranelift_frontend::{FunctionBuilder, Variable};
+use cranelift_module::{FuncOrDataId, Module};
 use melior::ir::{
-    Attribute, BlockRef, Module as MlirModule, RegionLike, Value,
-    attribute::{FlatSymbolRefAttribute, IntegerAttribute, StringAttribute, TypeAttribute},
+    Module as MlirModule, RegionLike, Type, ValueLike,
+    attribute::{AttributeLike, IntegerAttribute, TypeAttribute},
     block::BlockLike,
     operation::{OperationLike, OperationRef},
-    r#type::FunctionType,
+    r#type::{FunctionType, IntegerType, MemRefType, ShapedTypeLike},
 };
+use melior::{Context, dialect::DialectRegistry, utility::register_all_dialects};
 
 use super::{
-    error::{BackendResult, backend_error},
-    scalar,
+    cranelift,
+    error::{BackendResult, backend_error, lowering_error},
+    ffi, scalar,
 };
+use crate::diagnostic::Diagnostics;
 
-/// Translate one verified MLIR module into the restricted scalar boundary.
-pub(super) fn translate(module: &MlirModule<'_>) -> BackendResult<scalar::Module> {
-    let mut functions = Vec::new();
-    let mut operation = module.body().first_operation();
-    while let Some(current) = operation {
-        if current.name().as_string_ref().as_str() != Ok("func.func") {
-            let identifier = current.name();
-            let name = identifier.as_string_ref().as_str().unwrap_or("");
-            return Err(backend_error(
-                "B0001",
-                format!("unsupported top-level MLIR operation `{name}`"),
-            ));
-        }
-        functions.push(translate_function(current)?);
-        operation = current.next_in_block();
+/// Lower a module from the Zop emitter to a native object on this host.
+///
+/// # Errors
+///
+/// Reject malformed modules and operations outside the bootstrap boundary.
+pub fn mlir_object(source: &str) -> Result<Vec<u8>, Diagnostics> {
+    if source.contains('\0') {
+        return Err(lowering_error("M0002", "unexpected NUL in MLIR"));
     }
-    Ok(scalar::Module { functions })
+    let registry = DialectRegistry::new();
+    register_all_dialects(&registry);
+    let context = Context::new();
+    context.append_dialect_registry(&registry);
+    let module = MlirModule::parse(&context, source)
+        .ok_or_else(|| lowering_error("M0002", "cannot parse bootstrap MLIR"))?;
+    if !module.as_operation().verify() {
+        return Err(lowering_error("M0002", "invalid bootstrap MLIR"));
+    }
+    cranelift::emit_object(&translate(&module)?)
 }
 
-fn translate_function(function: OperationRef<'_, '_>) -> BackendResult<scalar::Function> {
-    let name = string_attribute(function, "sym_name")?.value().to_owned();
-    let function_type = TypeAttribute::try_from(attribute(function, "function_type")?)
-        .map_err(|error| backend_error("B0002", error.to_string()))?;
-    let function_type = FunctionType::try_from(function_type.value())
-        .map_err(|error| backend_error("B0002", error.to_string()))?;
-    if function_type.result_count() > 1 {
-        return Err(backend_error("B0002", "multiple MLIR results are unsupported"));
-    }
-    let block = function
-        .region(0)
-        .map_err(|error| backend_error("B0002", error.to_string()))?
-        .first_block()
-        .ok_or_else(|| backend_error("B0002", "function has no entry block"))?;
-    if block.argument_count() != function_type.input_count() {
-        return Err(backend_error("B0002", "function signature and block disagree"));
-    }
+fn invalid(message: impl ToString) -> Diagnostics {
+    backend_error("B0002", message.to_string())
+}
 
-    let mut translator = FunctionTranslator::new(block)?;
-    translator.translate_operations()?;
+fn symbol(op: OperationRef<'_, '_>, attr: &str) -> BackendResult<String> {
+    let name = ffi::text(op.attribute(attr).map_err(invalid)?)?;
+    if name.contains('\0') {
+        return Err(invalid("NUL in symbol name"));
+    }
+    Ok(name.to_owned())
+}
+
+/// Only the scalar word ABI crosses the native call boundary.
+pub(super) fn translate<'c, 'm>(
+    module: &'m MlirModule<'c>,
+) -> BackendResult<scalar::Module<'c, 'm>> {
+    let mut functions = Vec::new();
+    let mut strings = Vec::new();
+    let mut current = module.body().first_operation();
+    while let Some(op) = current {
+        let ident = op.name();
+        let kind = ident.as_string_ref().as_str().map_err(invalid)?;
+        let sym = symbol(op, "sym_name")?;
+        match kind {
+            "func.func" => functions.push(function(op, sym)?),
+            "llvm.mlir.global" if op.has_attribute("constant") => {
+                let value = ffi::text(op.attribute("value").map_err(invalid)?)?;
+                let bytes =
+                    std::ffi::CStr::from_bytes_with_nul(value.as_bytes()).map_err(invalid)?;
+                strings.push((sym, bytes));
+            }
+            _ => {
+                return Err(backend_error(
+                    "B0001",
+                    format!("unsupported top-level operation {kind}"),
+                ));
+            }
+        }
+        current = op.next_in_block();
+    }
+    Ok(scalar::Module { functions, strings })
+}
+
+fn word(ty: Type<'_>) -> BackendResult<()> {
+    let int = IntegerType::try_from(ty).map_err(invalid)?;
+    if !int.is_signless() || int.width() != 64 {
+        return Err(invalid("expected i64"));
+    }
+    Ok(())
+}
+
+fn function<'c, 'm>(
+    op: OperationRef<'c, 'm>,
+    name: String,
+) -> BackendResult<scalar::Function<'c, 'm>> {
+    let ty = TypeAttribute::try_from(op.attribute("function_type").map_err(invalid)?)
+        .map_err(invalid)?;
+    let ty = FunctionType::try_from(ty.value()).map_err(invalid)?;
+    if ty.result_count() > 1 {
+        return Err(invalid("multiple function results"));
+    }
+    for i in 0..ty.input_count() {
+        word(ty.input(i).map_err(invalid)?)?;
+    }
+    if ty.result_count() == 1 {
+        word(ty.result(0).map_err(invalid)?)?;
+    }
+    let mut blocks = Vec::new();
+    let mut current = op.region(0).map_err(invalid)?.first_block();
+    while let Some(block) = current {
+        if !blocks.is_empty() && block.argument_count() != 0 {
+            return Err(invalid("only the entry block may have arguments"));
+        }
+        blocks.push(block);
+        current = block.next_in_region();
+    }
     Ok(scalar::Function {
         name,
-        parameter_count: function_type.input_count(),
-        returns_value: function_type.result_count() == 1,
-        operations: translator.operations,
+        parameter_count: ty.input_count(),
+        returns_value: ty.result_count() == 1,
+        blocks,
     })
 }
 
-/// Verified MLIR entry block translated into the restricted scalar form.
-struct FunctionTranslator<'context, 'operation> {
-    /// Only block admitted by the current scalar function contract.
-    block: BlockRef<'context, 'operation>,
-
-    /// MLIR values paired with stable scalar identities.
-    values: Vec<(Value<'context, 'operation>, scalar::ValueId)>,
-
-    /// Scalar operations emitted in dependency order.
-    operations: Vec<scalar::Operation>,
-
-    /// First unused scalar value identity.
-    next_value: usize,
+/// MLIR identities are opaque handles. Keys never outlive the current function.
+#[derive(Default)]
+struct Locals {
+    /// Register values, including normalized boolean predicates.
+    values: HashMap<*const c_void, ir::Value>,
+    /// Only rank-zero, nonescaping i64 allocations can become variables.
+    slots: HashMap<*const c_void, Variable>,
+    /// Branch targets indexed by the original MLIR block identity.
+    blocks: HashMap<*mut c_void, ir::Block>,
 }
 
-impl<'context, 'operation> FunctionTranslator<'context, 'operation> {
-    fn new(block: BlockRef<'context, 'operation>) -> BackendResult<Self> {
-        let values = (0..block.argument_count())
-            .map(|index| {
-                block
-                    .argument(index)
-                    .map(|value| (Value::from(value), scalar::ValueId(index)))
-                    .map_err(|error| backend_error("B0002", error.to_string()))
-            })
-            .collect::<BackendResult<Vec<_>>>()?;
-        Ok(Self { block, next_value: values.len(), values, operations: Vec::new() })
+/// Translate one function after declaring every symbol in the module.
+pub(super) fn body<M: Module>(
+    module: &mut M,
+    builder: &mut FunctionBuilder<'_>,
+    function: &scalar::Function<'_, '_>,
+) -> BackendResult<()> {
+    let mut locals = Locals::default();
+    for block in &function.blocks {
+        locals.blocks.insert(block.to_raw().ptr, builder.create_block());
     }
-
-    fn translate_operations(&mut self) -> BackendResult<()> {
-        let mut operation = self.block.first_operation();
-        while let Some(current) = operation {
-            self.translate_operation(current)?;
-            operation = current.next_in_block();
+    for (index, block) in function.blocks.iter().enumerate() {
+        let target = locals.blocks[&block.to_raw().ptr];
+        builder.switch_to_block(target);
+        if index == 0 {
+            builder.append_block_params_for_function_params(target);
+            for (i, &param) in builder.block_params(target).iter().enumerate() {
+                locals.values.insert(block.argument(i).map_err(invalid)?.to_raw().ptr, param);
+            }
         }
-        if !matches!(self.operations.last(), Some(scalar::Operation::Return(_))) {
-            return Err(backend_error("B0002", "function has no return terminator"));
-        }
-        Ok(())
-    }
-
-    fn translate_operation(
-        &mut self,
-        operation: OperationRef<'context, 'operation>,
-    ) -> BackendResult<()> {
-        let identifier = operation.name();
-        let name = identifier
-            .as_string_ref()
-            .as_str()
-            .map_err(|error| backend_error("B0002", error.to_string()))?;
-        match name {
-            "arith.constant" => self.translate_constant(operation),
-            "arith.addi" => self.translate_binary(operation, scalar::BinaryOperator::Add),
-            "arith.subi" => self.translate_binary(operation, scalar::BinaryOperator::Subtract),
-            "arith.muli" => self.translate_binary(operation, scalar::BinaryOperator::Multiply),
-            "arith.divsi" => self.translate_binary(operation, scalar::BinaryOperator::Divide),
-            "arith.remsi" => self.translate_binary(operation, scalar::BinaryOperator::Remainder),
-            "func.call" => self.translate_call(operation),
-            "func.return" => self.translate_return(operation),
-            _ => Err(backend_error("B0001", format!("unsupported MLIR operation `{name}`"))),
+        let mut current = block.first_operation();
+        while let Some(op) = current {
+            locals.emit(module, builder, op)?;
+            current = op.next_in_block();
         }
     }
+    builder.seal_all_blocks();
+    Ok(())
+}
 
-    fn translate_constant(
-        &mut self,
-        operation: OperationRef<'context, 'operation>,
-    ) -> BackendResult<()> {
-        let value = IntegerAttribute::try_from(attribute(operation, "value")?)
-            .map_err(|error| backend_error("B0002", error.to_string()))?
-            .signed_value();
-        let result = self.define_result(operation)?;
-        self.operations.push(scalar::Operation::Constant { result, value });
-        Ok(())
-    }
-
-    fn translate_binary(
-        &mut self,
-        operation: OperationRef<'context, 'operation>,
-        operator: scalar::BinaryOperator,
-    ) -> BackendResult<()> {
-        let left = self.operand(operation, 0)?;
-        let right = self.operand(operation, 1)?;
-        let result = self.define_result(operation)?;
-        self.operations.push(scalar::Operation::Binary { result, operator, left, right });
-        Ok(())
-    }
-
-    fn translate_call(
-        &mut self,
-        operation: OperationRef<'context, 'operation>,
-    ) -> BackendResult<()> {
-        let function = FlatSymbolRefAttribute::try_from(attribute(operation, "callee")?)
-            .map_err(|error| backend_error("B0002", error.to_string()))?
-            .value()
-            .to_owned();
-        let arguments = (0..operation.operand_count())
-            .map(|index| self.operand(operation, index))
-            .collect::<BackendResult<Vec<_>>>()?;
-        let result = match operation.result_count() {
-            0 => None,
-            1 => Some(self.define_result(operation)?),
-            _ => return Err(backend_error("B0002", "call has multiple results")),
-        };
-        self.operations.push(scalar::Operation::Call { result, function, arguments });
-        Ok(())
-    }
-
-    fn translate_return(
-        &mut self,
-        operation: OperationRef<'context, 'operation>,
-    ) -> BackendResult<()> {
-        let value = match operation.operand_count() {
-            0 => None,
-            1 => Some(self.operand(operation, 0)?),
-            _ => return Err(backend_error("B0002", "return has multiple values")),
-        };
-        self.operations.push(scalar::Operation::Return(value));
-        Ok(())
-    }
-
-    fn define_result(
-        &mut self,
-        operation: OperationRef<'context, 'operation>,
-    ) -> BackendResult<scalar::ValueId> {
-        if operation.result_count() != 1 {
-            return Err(backend_error("B0002", "operation must have one result"));
-        }
-        let value = operation
-            .result(0)
-            .map(Value::from)
-            .map_err(|error| backend_error("B0002", error.to_string()))?;
-        let id = scalar::ValueId(self.next_value);
-        self.next_value += 1;
-        self.values.push((value, id));
-        Ok(id)
-    }
-
-    fn operand(
-        &self,
-        operation: OperationRef<'context, 'operation>,
-        index: usize,
-    ) -> BackendResult<scalar::ValueId> {
-        let operand =
-            operation.operand(index).map_err(|error| backend_error("B0002", error.to_string()))?;
+impl Locals {
+    fn value(&self, op: OperationRef<'_, '_>, i: usize) -> BackendResult<ir::Value> {
+        let key = op.operand(i).map_err(invalid)?.to_raw().ptr;
         self.values
-            .iter()
-            .find_map(|(value, id)| (*value == operand).then_some(*id))
-            .ok_or_else(|| backend_error("B0002", "operand has no translated definition"))
+            .get(&key)
+            .copied()
+            .ok_or_else(|| invalid("expected a previously defined scalar"))
+    }
+
+    fn slot(&self, op: OperationRef<'_, '_>, i: usize) -> BackendResult<Variable> {
+        let key = op.operand(i).map_err(invalid)?.to_raw().ptr;
+        self.slots.get(&key).copied().ok_or_else(|| invalid("expected a scalar slot"))
+    }
+
+    fn target(&self, op: OperationRef<'_, '_>, i: usize) -> BackendResult<ir::Block> {
+        let key = op.successor(i).map_err(invalid)?.to_raw().ptr;
+        self.blocks.get(&key).copied().ok_or_else(|| invalid("unknown branch target"))
+    }
+
+    fn emit<M: Module>(
+        &mut self,
+        module: &mut M,
+        b: &mut FunctionBuilder<'_>,
+        op: OperationRef<'_, '_>,
+    ) -> BackendResult<()> {
+        let ident = op.name();
+        let kind = ident.as_string_ref().as_str().map_err(invalid)?;
+        let value = |i| self.value(op, i);
+        let result = match kind {
+            "arith.constant" => {
+                word(op.result(0).map_err(invalid)?.r#type())?;
+                let n = integer(op, "value")?;
+                b.ins().iconst(types::I64, n)
+            }
+            "arith.extui" => {
+                word(op.result(0).map_err(invalid)?.r#type())?;
+                b.ins().uextend(types::I64, value(0)?)
+            }
+            "llvm.ptrtoint" => {
+                word(op.result(0).map_err(invalid)?.r#type())?;
+                value(0)?
+            }
+            "llvm.mlir.addressof" => {
+                let name = symbol(op, "global_name")?;
+                let Some(FuncOrDataId::Data(id)) = module.get_name(&name) else {
+                    return Err(invalid("unknown data symbol"));
+                };
+                let reference = module.declare_data_in_func(id, b.func);
+                b.ins().symbol_value(types::I64, reference)
+            }
+            "memref.alloca" => {
+                let result = op.result(0).map_err(invalid)?;
+                let ty = MemRefType::try_from(result.r#type()).map_err(invalid)?;
+                if ty.rank() != 0 || op.operand_count() != 0 {
+                    return Err(invalid("expected a scalar stack slot"));
+                }
+                word(ty.element())?;
+                self.slots.insert(result.to_raw().ptr, b.declare_var(types::I64));
+                return Ok(());
+            }
+            "memref.store" => {
+                b.def_var(self.slot(op, 1)?, value(0)?);
+                return Ok(());
+            }
+            "memref.load" => b.use_var(self.slot(op, 0)?),
+            "func.call" => {
+                let name = symbol(op, "callee")?;
+                let Some(FuncOrDataId::Func(id)) = module.get_name(&name) else {
+                    return Err(invalid("unknown callee"));
+                };
+                let reference = module.declare_func_in_func(id, b.func);
+                let args = (0..op.operand_count()).map(value).collect::<BackendResult<Vec<_>>>()?;
+                let call = b.ins().call(reference, &args);
+                if op.result_count() == 0 {
+                    return Ok(());
+                }
+                b.inst_results(call)[0]
+            }
+            "cf.br" | "cf.cond_br" | "cf.assert" | "func.return" => {
+                return self.control(b, op, kind);
+            }
+            _ if kind.starts_with("arith.") && op.operand_count() == 2 => {
+                arithmetic(b, op, kind, value(0)?, value(1)?)?
+            }
+            _ => return Err(backend_error("B0001", format!("unsupported MLIR operation {kind}"))),
+        };
+        self.values.insert(op.result(0).map_err(invalid)?.to_raw().ptr, result);
+        Ok(())
+    }
+
+    fn control(
+        &self,
+        b: &mut FunctionBuilder<'_>,
+        op: OperationRef<'_, '_>,
+        kind: &str,
+    ) -> BackendResult<()> {
+        match kind {
+            "cf.br" => {
+                b.ins().jump(self.target(op, 0)?, &[]);
+            }
+            "cf.cond_br" => {
+                b.ins().brif(
+                    self.value(op, 0)?,
+                    self.target(op, 0)?,
+                    &[],
+                    self.target(op, 1)?,
+                    &[],
+                );
+            }
+            "cf.assert" => {
+                b.ins().trapz(self.value(op, 0)?, TrapCode::INTEGER_OVERFLOW);
+            }
+            "func.return" => {
+                let results = (0..op.operand_count())
+                    .map(|i| self.value(op, i))
+                    .collect::<BackendResult<Vec<_>>>()?;
+                b.ins().return_(&results);
+            }
+            _ => return Err(invalid("unsupported terminator")),
+        }
+        Ok(())
     }
 }
 
-fn attribute<'context>(
-    operation: OperationRef<'context, '_>,
-    name: &str,
-) -> BackendResult<Attribute<'context>> {
-    operation.attribute(name).map_err(|error| backend_error("B0002", error.to_string()))
+fn integer(op: OperationRef<'_, '_>, key: &str) -> BackendResult<i64> {
+    Ok(IntegerAttribute::try_from(op.attribute(key).map_err(invalid)?)
+        .map_err(invalid)?
+        .signed_value())
 }
 
-fn string_attribute<'context>(
-    operation: OperationRef<'context, '_>,
-    name: &str,
-) -> BackendResult<StringAttribute<'context>> {
-    StringAttribute::try_from(attribute(operation, name)?)
-        .map_err(|error| backend_error("B0002", error.to_string()))
+fn arithmetic(
+    b: &mut FunctionBuilder<'_>,
+    op: OperationRef<'_, '_>,
+    kind: &str,
+    x: ir::Value,
+    y: ir::Value,
+) -> BackendResult<ir::Value> {
+    if let Ok(checked) = op.attribute("zop.checked") {
+        if !checked.is_unit() {
+            return Err(invalid("zop.checked must be a unit attribute"));
+        }
+        let (value, overflow) = match kind {
+            "arith.addi" => b.ins().sadd_overflow(x, y),
+            "arith.subi" => b.ins().ssub_overflow(x, y),
+            "arith.muli" => b.ins().smul_overflow(x, y),
+            _ => return Err(invalid("unsupported checked operation")),
+        };
+        b.ins().trapnz(overflow, TrapCode::INTEGER_OVERFLOW);
+        return Ok(value);
+    }
+    Ok(match kind {
+        "arith.addi" => b.ins().iadd(x, y),
+        "arith.subi" => b.ins().isub(x, y),
+        "arith.muli" => b.ins().imul(x, y),
+        "arith.divsi" => b.ins().sdiv(x, y),
+        "arith.remsi" => b.ins().srem(x, y),
+        "arith.ori" => b.ins().bor(x, y),
+        "arith.xori" => b.ins().bxor(x, y),
+        "arith.cmpi" => b.ins().icmp(predicate(integer(op, "predicate")?)?, x, y),
+        "arith.floordivsi" => {
+            // Cranelift truncates. Only an inexact quotient with opposite
+            // operand signs needs one more step towards negative infinity.
+            let q = b.ins().sdiv(x, y);
+            let rem = b.ins().srem(x, y);
+            let different = b.ins().bxor(x, y);
+            let negative = b.ins().icmp_imm_s(IntCC::SignedLessThan, different, 0);
+            let inexact = b.ins().icmp_imm_s(IntCC::NotEqual, rem, 0);
+            let adjust = b.ins().band(negative, inexact);
+            let subtract = b.ins().uextend(types::I64, adjust);
+            b.ins().isub(q, subtract)
+        }
+        _ => return Err(backend_error("B0001", format!("unsupported MLIR operation {kind}"))),
+    })
+}
+
+fn predicate(code: i64) -> BackendResult<IntCC> {
+    Ok(match code {
+        0 => IntCC::Equal,
+        1 => IntCC::NotEqual,
+        2 => IntCC::SignedLessThan,
+        3 => IntCC::SignedLessThanOrEqual,
+        4 => IntCC::SignedGreaterThan,
+        5 => IntCC::SignedGreaterThanOrEqual,
+        _ => return Err(invalid("unsupported comparison predicate")),
+    })
 }

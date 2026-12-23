@@ -11,12 +11,12 @@ use std::collections::HashMap;
 
 use cranelift_codegen::{
     Context as CodegenContext,
-    ir::{AbiParam, InstBuilder, Signature, UserFuncName, types},
-    settings,
+    ir::{AbiParam, Signature, UserFuncName, types},
+    settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
-use cranelift_module::{FuncId, FuncOrDataId, Linkage, Module as _, default_libcall_names};
+use cranelift_module::{DataDescription, FuncId, Linkage, Module as _, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use crate::hir;
@@ -125,14 +125,25 @@ fn emit_jit(input: &scalar::Module) -> BackendResult<JitArtifact> {
     Ok(JitArtifact { module, functions })
 }
 
-fn emit_object(input: &scalar::Module) -> BackendResult<Vec<u8>> {
+pub(super) fn emit_object(input: &scalar::Module<'_, '_>) -> BackendResult<Vec<u8>> {
+    // Darwin executables cannot relocate absolute references in the text section.
+    let mut flags = settings::builder();
+    flags.enable("is_pic").map_err(|error| backend_error("B0004", error.to_string()))?;
     let isa = cranelift_native::builder()
         .map_err(|error| backend_error("B0004", error))?
-        .finish(settings::Flags::new(settings::builder()))
+        .finish(settings::Flags::new(flags))
         .map_err(|error| backend_error("B0004", error.to_string()))?;
     let builder = ObjectBuilder::new(isa, "zop", default_libcall_names())
         .map_err(|error| backend_error("B0004", error.to_string()))?;
     let mut module = ObjectModule::new(builder);
+    for (name, bytes) in &input.strings {
+        let id = module
+            .declare_data(name, Linkage::Local, false, false)
+            .map_err(|error| backend_error("B0004", error.to_string()))?;
+        let mut data = DataDescription::new();
+        data.define(bytes.to_bytes_with_nul().into());
+        module.define_data(id, &data).map_err(|error| backend_error("B0004", error.to_string()))?;
+    }
     let declared = declare_functions(&mut module, input)?;
     define_functions(&mut module, input, &declared)?;
     module.finish().emit().map_err(|error| backend_error("B0004", error.to_string()))
@@ -149,7 +160,7 @@ fn declare_functions<M: cranelift_module::Module>(
             module
                 .declare_function(
                     &function.name,
-                    Linkage::Export,
+                    if function.blocks.is_empty() { Linkage::Import } else { Linkage::Export },
                     &signature(module, function.parameter_count, function.returns_value),
                 )
                 .map_err(|error| backend_error("B0003", error.to_string()))
@@ -163,6 +174,9 @@ fn define_functions<M: cranelift_module::Module>(
     declared: &[FuncId],
 ) -> BackendResult<()> {
     for (function, id) in input.functions.iter().zip(declared) {
+        if function.blocks.is_empty() {
+            continue;
+        }
         let mut context = module.make_context();
         context.func.signature =
             signature(module, function.parameter_count, function.returns_value);
@@ -182,70 +196,8 @@ fn build_function<M: cranelift_module::Module>(
 ) -> BackendResult<()> {
     let mut builder_context = FunctionBuilderContext::new();
     let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
-    let entry = builder.create_block();
-    builder.switch_to_block(entry);
-    builder.append_block_params_for_function_params(entry);
-    let mut values = builder.block_params(entry).to_vec();
-
-    for operation in &function.operations {
-        emit_operation(module, &mut builder, operation, &mut values)?;
-    }
-    builder.seal_all_blocks();
+    super::translate::body(module, &mut builder, function)?;
     builder.finalize(module.target_config());
-    Ok(())
-}
-
-fn emit_operation<M: cranelift_module::Module>(
-    module: &mut M,
-    builder: &mut FunctionBuilder<'_>,
-    operation: &scalar::Operation,
-    values: &mut Vec<cranelift_codegen::ir::Value>,
-) -> BackendResult<()> {
-    use scalar::Operation as O;
-    match operation {
-        O::Constant { result, value } => {
-            define_value(values, *result, builder.ins().iconst(types::I64, *value))?;
-        }
-        O::Binary { result, operator, left, right } => {
-            let left = value(values, *left)?;
-            let right = value(values, *right)?;
-            let result_value = match operator {
-                scalar::BinaryOperator::Add => builder.ins().iadd(left, right),
-                scalar::BinaryOperator::Subtract => builder.ins().isub(left, right),
-                scalar::BinaryOperator::Multiply => builder.ins().imul(left, right),
-                scalar::BinaryOperator::Divide => builder.ins().sdiv(left, right),
-                scalar::BinaryOperator::Remainder => builder.ins().srem(left, right),
-            };
-            define_value(values, *result, result_value)?;
-        }
-        O::Call { result, function, arguments } => {
-            let id = match module.get_name(function) {
-                Some(FuncOrDataId::Func(id)) => id,
-                _ => {
-                    return Err(backend_error(
-                        "B0002",
-                        format!("unknown call target `{function}`"),
-                    ));
-                }
-            };
-            let reference = module.declare_func_in_func(id, builder.func);
-            let arguments =
-                arguments.iter().map(|id| value(values, *id)).collect::<BackendResult<Vec<_>>>()?;
-            let instruction = builder.ins().call(reference, &arguments);
-            if let Some(result) = result {
-                let result_value = *builder
-                    .inst_results(instruction)
-                    .first()
-                    .ok_or_else(|| backend_error("B0002", "call result is missing"))?;
-                define_value(values, *result, result_value)?;
-            }
-        }
-        O::Return(result) => {
-            let results =
-                result.map(|id| value(values, id)).transpose()?.into_iter().collect::<Vec<_>>();
-            builder.ins().return_(&results);
-        }
-    }
     Ok(())
 }
 
@@ -260,26 +212,4 @@ fn signature<M: cranelift_module::Module>(
         signature.returns.push(AbiParam::new(types::I64));
     }
     signature
-}
-
-fn value(
-    values: &[cranelift_codegen::ir::Value],
-    id: scalar::ValueId,
-) -> BackendResult<cranelift_codegen::ir::Value> {
-    values
-        .get(id.0)
-        .copied()
-        .ok_or_else(|| backend_error("B0002", "scalar IR uses an undefined value"))
-}
-
-fn define_value(
-    values: &mut Vec<cranelift_codegen::ir::Value>,
-    id: scalar::ValueId,
-    value: cranelift_codegen::ir::Value,
-) -> BackendResult<()> {
-    if values.len() != id.0 {
-        return Err(backend_error("B0002", "scalar SSA values are out of order"));
-    }
-    values.push(value);
-    Ok(())
 }
