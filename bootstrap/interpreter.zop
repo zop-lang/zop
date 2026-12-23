@@ -8,29 +8,29 @@ type Program
     labels: Map
     budget: Cell
 
-fn end(s: str, p: Cell) -> bool
+fn end s: str, p: Cell -> bool
     if get(p) >= size(s)
         return true
     return byte(s, get(p)) == 10
 
-fn word(s: str, p: Cell) -> str
-    start = get(p)
+fn word s: str, p: Cell -> str
+    start = get p
     while not end(s, p) and byte(s, get(p)) != 32
-        set(p, get(p) + 1)
-    stop = get(p)
+        set p, get(p) + 1
+    stop = get p
     if not end(s, p)
-        set(p, stop + 1)
-    return slice(s, start, stop)
+        set p, stop + 1
+    return slice s, start, stop
 
-fn line(s: str, p: Cell) -> str
-    start = get(p)
+fn line s: str, p: Cell -> str
+    start = get p
     while not end(s, p)
-        set(p, get(p) + 1)
-    return slice(s, start, get(p))
+        set p, get(p) + 1
+    return slice s, start, get(p)
 
-fn decimal(s: str) -> i64
+fn decimal s: str -> i64
     if size(s) == 0
-        error("missing integer", 0)
+        error "missing integer", 0
     i = 0
     negative = byte(s, 0) == 45
     if negative
@@ -39,47 +39,47 @@ fn decimal(s: str) -> i64
     while i < size(s)
         digit = byte(s, i) - 48
         if digit < 0 or digit > 9
-            error("invalid integer", i)
+            error "invalid integer", i
         n = n * 10 - digit
         i = i + 1
     if negative
         return n
     return -n
 
-fn string_value(s: str) -> str
+fn string_value s: str -> str
     value = ""
     i = 1
     while i < size(s) - 1
         if byte(s, i) == 92
             i = i + 1
-            c = byte(s, i)
+            c = byte s, i
             if c == 110
-                value = join(value, "\n")
+                value = join value, "\n"
             else
                 if c == 114
-                    value = join(value, "\r")
+                    value = join value, "\r"
                 else
                     if c == 116
-                        value = join(value, "\t")
+                        value = join value, "\t"
                     else
-                        value = join(value, slice(s, i, i + 1))
+                        value = join value, slice(s, i, i + 1)
         else
-            value = join(value, slice(s, i, i + 1))
+            value = join value, slice(s, i, i + 1)
         i = i + 1
     return value
 
-fn truth(b: bool) -> str
+fn truth b: bool -> str
     if b
         return "1"
     return "0"
 
 # Long division keeps both magnitudes negative so MIN is representable.
 # The oracle never calls the two operations under test.
-fn divide(op: str, x: i64, y: i64) -> i64
+fn divide op: str, x: i64, y: i64 -> i64
     if y == 0
-        error("DivideByZero", 0)
+        error "DivideByZero", 0
     if x == -9223372036854775808 and y == -1
-        error("IntegerOverflow", 0)
+        error "IntegerOverflow", 0
     a = x
     b = y
     if a > 0
@@ -101,135 +101,135 @@ fn divide(op: str, x: i64, y: i64) -> i64
             a = b - a
     else
         q = -q
-    if same(op, "FloorDivide")
+    if same op, "FloorDivide"
         return q
     if y < 0
         return a
     return -a
 
-fn binary(op: str, x: i64, y: i64) -> str
-    if same(op, "CheckedAdd")
-        return number(x + y)
-    if same(op, "CheckedSubtract")
-        return number(x - y)
-    if same(op, "CheckedMultiply")
-        return number(x * y)
+fn binary op: str, x: i64, y: i64 -> str
+    if same op, "CheckedAdd"
+        return number x + y
+    if same op, "CheckedSubtract"
+        return number x - y
+    if same op, "CheckedMultiply"
+        return number x * y
     if same(op, "FloorDivide") or same(op, "FloorModulo")
-        return number(divide(op, x, y))
-    if same(op, "Equal")
-        return truth(x == y)
-    if same(op, "NotEqual")
-        return truth(x != y)
-    if same(op, "Less")
-        return truth(x < y)
-    if same(op, "LessEqual")
-        return truth(x <= y)
-    if same(op, "Greater")
-        return truth(x > y)
-    if same(op, "GreaterEqual")
-        return truth(x >= y)
-    error("unknown HIR instruction", 0)
+        return number divide(op, x, y)
+    if same op, "Equal"
+        return truth x == y
+    if same op, "NotEqual"
+        return truth x != y
+    if same op, "Less"
+        return truth x < y
+    if same op, "LessEqual"
+        return truth x <= y
+    if same op, "Greater"
+        return truth x > y
+    if same op, "GreaterEqual"
+        return truth x >= y
+    error "unknown HIR instruction", 0
     return ""
 
-fn index(s: str) -> Map
+fn index s: str -> Map
     labels = table()
-    p = cell(0)
+    p = cell 0
     while get(p) < size(s)
-        op = word(s, p)
+        op = word s, p
         if same(op, "Function") or same(op, "Label")
-            name = word(s, p)
-            put(labels, name, number(get(p)))
-        line(s, p)
-        set(p, get(p) + 1)
+            name = word s, p
+            put labels, name, number(get(p))
+        line s, p
+        set p, get(p) + 1
     return labels
 
-fn dispatch(program: Program, name: str, args: Map, depth: i64) -> str
-    if same(name, "z_write")
-        write(lookup(args, "0"))
+fn dispatch program: Program, name: str, args: Map, depth: i64 -> str
+    if same name, "z_write"
+        write lookup(args, "0")
         return ""
-    if same(name, "z_number")
-        return number(decimal(lookup(args, "0")))
-    if same(name, "z_size")
-        return number(size(lookup(args, "0")))
-    if same(name, "z_same")
-        return truth(same(lookup(args, "0"), lookup(args, "1")))
-    if same(name, "z_join")
-        return join(lookup(args, "0"), lookup(args, "1"))
+    if same name, "z_number"
+        return number decimal(lookup(args, "0"))
+    if same name, "z_size"
+        return number size(lookup(args, "0"))
+    if same name, "z_same"
+        return truth same(lookup(args, "0"), lookup(args, "1"))
+    if same name, "z_join"
+        return join lookup(args, "0"), lookup(args, "1")
     if size(lookup(program.labels, name)) == 0
-        error(join("unsupported HIR call ", name), 0)
-    return execute(program, name, args, depth + 1)
+        error join("unsupported HIR call ", name), 0
+    return execute program, name, args, depth + 1
 
-fn execute(program: Program, name: str, args: Map, depth: i64) -> str
+fn execute program: Program, name: str, args: Map, depth: i64 -> str
     if depth > 128
-        error("reference call depth exhausted", 0)
+        error "reference call depth exhausted", 0
     s = program.code
-    p = cell(decimal(lookup(program.labels, name)))
+    p = cell decimal(lookup(program.labels, name))
     frame = table()
-    word(s, p)
+    word s, p
     i = 0
     while not end(s, p)
-        slot = word(s, p)
-        put(frame, slot, lookup(args, number(i)))
+        slot = word s, p
+        put frame, slot, lookup(args, number(i))
         i = i + 1
     while get(program.budget) > 0
-        set(program.budget, get(program.budget) - 1)
-        set(p, get(p) + 1)
-        op = word(s, p)
-        dest = word(s, p)
-        if same(op, "Return")
-            return lookup(frame, dest)
-        if same(op, "Branch")
-            yes = word(s, p)
-            no = word(s, p)
-            if same(lookup(frame, dest), "1")
-                set(p, decimal(lookup(program.labels, yes)))
+        set program.budget, get(program.budget) - 1
+        set p, get(p) + 1
+        op = word s, p
+        dest = word s, p
+        if same op, "Return"
+            return lookup frame, dest
+        if same op, "Branch"
+            yes = word s, p
+            no = word s, p
+            if same lookup(frame, dest), "1"
+                set p, decimal(lookup(program.labels, yes))
             else
-                set(p, decimal(lookup(program.labels, no)))
+                set p, decimal(lookup(program.labels, no))
         else
-            if same(op, "Jump")
-                set(p, decimal(lookup(program.labels, dest)))
+            if same op, "Jump"
+                set p, decimal(lookup(program.labels, dest))
             else
                 if not same(op, "Label")
-                    assign(program, frame, p, op, dest, depth)
-    error("reference instruction budget exhausted", get(p))
+                    assign program, frame, p, op, dest, depth
+    error "reference instruction budget exhausted", get(p)
     return ""
 
-fn assign(program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64)
+fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
     s = program.code
-    if same(op, "Store")
-        put(frame, dest, lookup(frame, word(s, p)))
+    if same op, "Store"
+        put frame, dest, lookup(frame, word(s, p))
         return
-    if same(op, "String")
-        put(frame, dest, string_value(line(s, p)))
+    if same op, "String"
+        put frame, dest, string_value(line(s, p))
         return
     if same(op, "Not") or same(op, "CheckedNegate")
-        n = decimal(lookup(frame, word(s, p)))
-        if same(op, "Not")
-            put(frame, dest, truth(n == 0))
+        n = decimal lookup(frame, word(s, p))
+        if same op, "Not"
+            put frame, dest, truth(n == 0)
         else
-            put(frame, dest, number(-n))
+            put frame, dest, number(-n)
         return
-    word(s, p)
-    a = word(s, p)
-    if same(op, "Const")
-        put(frame, dest, a)
+    word s, p
+    a = word s, p
+    if same op, "Const"
+        put frame, dest, a
         return
-    if same(op, "Read")
-        put(frame, dest, lookup(frame, a))
+    if same op, "Read"
+        put frame, dest, lookup(frame, a)
         return
-    if same(op, "Call")
+    if same op, "Call"
         args = table()
         i = 0
         while not end(s, p)
-            put(args, number(i), lookup(frame, word(s, p)))
+            put args, number(i), lookup(frame, word(s, p))
             i = i + 1
-        put(frame, dest, dispatch(program, a, args, depth))
+        put frame, dest, dispatch(program, a, args, depth)
         return
-    x = decimal(lookup(frame, a))
-    y = decimal(lookup(frame, word(s, p)))
-    put(frame, dest, binary(op, x, y))
+    x = decimal lookup(frame, a)
+    y = decimal lookup(frame, word(s, p))
+    put frame, dest, binary(op, x, y)
 
 fn main -> i64
     code = input()
-    program = Program(code, index(code), cell(1000000))
-    return decimal(execute(program, "z_main", table(), 0))
+    program = Program code, index(code), cell(1000000)
+    return decimal execute(program, "z_main", table(), 0)
