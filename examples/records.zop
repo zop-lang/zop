@@ -12,9 +12,12 @@ type Node
 fn choose(node: Node) -> str
     if node.op == Operation.FloorModulo
         return join(node.text, number(node.pos.value))
+
     return "other"
 
 fn main -> i64
     item = Node(Operation.FloorModulo, Position(7), "ok ")
+
     write(choose(item))
+
     return 0

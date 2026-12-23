@@ -218,6 +218,7 @@ fn greet io: Io, name: str
 
 fn main io: Io -> i64
     greet io, "Zop"
+
     0
 ```
 

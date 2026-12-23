@@ -657,6 +657,18 @@ A newline ends an expression unless it occurs inside an explicit delimiter.
 Blank lines do not affect layout. Backslashes and trailing operators do not
 continue a line.
 
+Inside a function, separate logical groups of statements with one blank
+line. Keep closely related statements together. For example, a guard and
+the calculation that follows it form two groups.
+
+```zop
+fn fib n: i64 -> i64
+    if n < 2
+        return n
+
+    fib(n - 1) + fib(n - 2)
+```
+
 Zop has no semicolons or brace-delimited blocks.
 
 `#` starts an ordinary line comment outside a string. `##` at the first

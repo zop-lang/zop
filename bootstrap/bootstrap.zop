@@ -14,6 +14,7 @@ fn rt_unit index: i64 -> str
         return "zopi"
     if index == 4
         return "zop-arm64"
+
     rt_die "unknown bootstrap unit"
     return ""
 
@@ -21,6 +22,7 @@ fn rt_save path: str, text: str
     fd = creat rt_cstr(path), 384
     if fd < 0 or fd >= 2147483648
         rt_die z_join("cannot write ", path)
+
     rt_send fd, rt_address(text), z_size(text)
     if close(fd) != 0
         rt_die z_join("cannot close ", path)
@@ -34,6 +36,7 @@ fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
         hir = z_join path, ".hir"
         assembly = z_join path, ".s"
         object = z_join path, ".o"
+
         front = "--emit-hir"
         back = ""
         if z_same name, "runtime"
@@ -42,6 +45,7 @@ fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
         if z_same name, "zop-arm64"
             front = "--driver"
             back = "--runtime"
+
         status = 0
         if z_same front, "--emit-hir"
             status = rt_translate tools, stage, inputs, rt_contents(source), front, hir
@@ -50,12 +54,15 @@ fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
             status = rt_tool z_join(tools, "zopc"), front, source, hir
         if status != 0
             return status
+
         status = rt_tool z_join(tools, "zop-as"), back, hir, assembly
         if status != 0
             return status
+
         status = rt_clang "-c", assembly, object
         if status != 0
             return status
+
         if not z_same(name, "runtime")
             runtime = z_join stage, "runtime.o"
             # The driver contains its own trusted runtime translation.
@@ -64,14 +71,17 @@ fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
             status = rt_clang object, runtime, path
             if status != 0
                 return status
+
         if seed and z_same(name, "zop-as")
             return 0
         i = i + 1
+
     return 0
 
 fn rt_compare first: str, second: str, name: str -> bool
     if z_same rt_contents(z_join(first, name)), rt_contents(z_join(second, name))
         return true
+
     rt_diagnostic z_join("bootstrap mismatch in ", z_join(name, "\n"))
     return false
 
@@ -88,22 +98,26 @@ fn rt_install first: str, second: str, out: str -> i64
         if not z_same(name, "runtime") and not rt_compare(first, second, name)
             return 1
         i = i + 1
+
     # Keep the running toolchain intact until every comparison passes.
     i = 0
     while i < 5
         name = rt_unit i
         if z_same name, "runtime"
             name = "runtime.o"
+
         if rename(rt_cstr(z_join(second, name)), rt_cstr(z_join(out, name))) != 0
             rt_diagnostic z_join("cannot install ", z_join(name, "\n"))
             return 1
         i = i + 1
+
     z_write z_join("Stages 2 and 3 match (HIR, assembly, object, executable). Built ", z_join(out, "zop-arm64\n"))
     return 0
 
 fn rt_bootstrap tools: str, root: str, destination: str -> i64
     if z_size(root) == 0 or z_size(destination) == 0
         rt_die "bootstrap requires source and output directories"
+
     runtime = rt_contents z_join(root, "/runtime.zop")
     compiler = rt_contents z_join(root, "/compiler.zop")
     tape = rt_contents z_join(root, "/tape.zop")
@@ -111,6 +125,7 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
     interpreter = rt_contents z_join(root, "/interpreter.zop")
     driver = rt_contents z_join(root, "/driver.zop")
     build = rt_contents z_join(root, "/bootstrap.zop")
+
     target = rt_cstr destination
     # Darwin EEXIST permits an in-place rebuild.
     if mkdir(target, 493) != 0 and rt_errno() != 17
@@ -119,21 +134,25 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
     if resolved == 0
         rt_die "cannot resolve bootstrap directory"
     out = z_join z_literal(resolved), "/"
+
     tmp = rt_cstr z_join(out, ".bootstrap.XXXXXX")
     if mkdtemp(tmp) == 0
         rt_die "cannot create bootstrap workspace"
     base = z_join z_literal(tmp), "/"
+
     seed = z_join base, "1/"
     first = z_join base, "2/"
     second = z_join base, "3/"
     if mkdir(rt_cstr(seed), 448) != 0 or mkdir(rt_cstr(first), 448) != 0 or mkdir(rt_cstr(second), 448) != 0
         rt_die "cannot create stage directories"
+
     rt_save z_join(base, "runtime.zop"), runtime
     rt_save z_join(base, "zopc.zop"), compiler
     rt_save z_join(base, "tape.zop"), tape
     rt_save z_join(base, "zop-as.zop"), emitter
     rt_save z_join(base, "zopi.zop"), interpreter
     rt_save z_join(base, "zop-arm64.zop"), z_join(runtime, z_join(driver, build))
+
     # A change to lowering can intentionally change the first translation.
     # Compare only the two generations produced by the new compiler.
     status = rt_stage tools, base, seed, true
@@ -143,6 +162,7 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
         status = rt_stage first, base, second, false
     if status == 0
         status = rt_install first, second, out
+
     i = 0
     while i < 5
         name = rt_unit i
@@ -154,6 +174,7 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
     unlink rt_cstr(z_join(base, "tape.zop"))
     if rmdir(rt_cstr(seed)) != 0 or rmdir(rt_cstr(first)) != 0 or rmdir(rt_cstr(second)) != 0 or rmdir(tmp) != 0
         rt_die "cannot clean bootstrap workspace"
+
     return status
 
 fn rt_clean_unit path: str
