@@ -1,0 +1,8 @@
+.vscode-test/**
+.gitignore
+build.mjs
+tests/**
+package-lock.json
+**/*.vsix
+**/*.map
+**/*.ts

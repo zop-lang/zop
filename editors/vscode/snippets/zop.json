@@ -1,0 +1,30 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": ["fn ${1:identity} ${2:value}: ${3:i64} -> ${4:$3}", "    ${0:$2}"]
+  },
+  "Program entry": {
+    "prefix": "main",
+    "body": ["fn main -> i64", "    ${0:0}"]
+  },
+  "Record": {
+    "prefix": "type",
+    "body": ["type ${1:Point}", "    ${2:x}: ${3:i64}", "    ${4:y}: ${0:$3}"]
+  },
+  "Sum type": {
+    "prefix": "cases",
+    "body": ["type ${1:Direction}", "    case ${2:Left}", "    case ${0:Right}"]
+  },
+  "Conditional": {
+    "prefix": "if",
+    "body": ["if ${1:condition}", "    ${0:value}"]
+  },
+  "While loop": {
+    "prefix": "while",
+    "body": ["while ${1:condition}", "    $0"]
+  },
+  "Document a function": {
+    "prefix": "doc",
+    "body": ["## ${1:Summary}", "##", "## @param ${2:value} - ${3:Description}", "## @returns ${0:Result}"]
+  }
+}

@@ -68,3 +68,23 @@ jobs:
 
       - name: Test release gate
         run: tools/release/test-check-milestone.sh
+
+  editors:
+    name: Language server and VS Code grammar
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Exercise the language server over stdio
+        working-directory: editors/lsp
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          cargo +1.95.0 test --locked --test protocol
+
+      - name: Highlight examples and incomplete documents
+        working-directory: editors/vscode
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test

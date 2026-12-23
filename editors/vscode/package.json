@@ -1,0 +1,85 @@
+{
+  "name": "zop",
+  "displayName": "Zop",
+  "description": "Syntax highlighting, snippets and native language server support for Zop.",
+  "publisher": "zop-lang",
+  "version": "0.0.1",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zop-lang/zop.git",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "zop",
+        "aliases": [
+          "Zop",
+          "zop"
+        ],
+        "extensions": [
+          ".zop"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "zop",
+        "scopeName": "source.zop",
+        "path": "./syntaxes/zop.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "zop",
+        "path": "./snippets/zop.json"
+      }
+    ],
+    "configurationDefaults": {
+      "[zop]": {
+        "editor.insertSpaces": true,
+        "editor.tabSize": 4
+      }
+    },
+    "configuration": {
+      "title": "Zop",
+      "properties": {
+        "zop.server.path": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to zop-lsp. Leave empty to use the bundled executable. Reload the window after changing this setting."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "package": "node build.mjs --package",
+    "test": "node --test tests/grammar.test.mjs",
+    "test:editor": "node tests/run.mjs"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  },
+  "dependencies": {
+    "vscode-languageclient": "12.0.0"
+  }
+}
