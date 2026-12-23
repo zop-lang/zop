@@ -38,6 +38,7 @@ jobs:
           echo "LLVM_CONFIG_PATH=$llvm_prefix/bin/llvm-config" >> "$GITHUB_ENV"
           echo "MLIR_SYS_220_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
           echo "TABLEGEN_220_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix zstd)/lib" >> "$GITHUB_ENV"
 
       - name: Install Rust 1.95
         run: |
