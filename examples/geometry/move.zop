@@ -1,0 +1,7 @@
+from point import Axis, Coordinate, Point
+
+fn move p: Point, direction: Axis, delta: i64 -> Point
+    if direction == Axis.Horizontal
+        Point Coordinate(p.x.value + delta), p.y
+    else
+        Point p.x, Coordinate(p.y.value + delta)

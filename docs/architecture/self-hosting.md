@@ -150,18 +150,25 @@ packages or ownership. The default code generator remains a Rust binary.
 
 ### Named sibling imports
 
-Place `from greetings import greet` at the top of the entry file to bind
-a function from `greetings.zop` in the same directory. Import several
-functions from one file on the same line. The compiler checks each
-file in its own scope. Unselected helpers can call one another without
-leaking into the entry module. This slice supports one level of function
-imports. It rejects nested imports, type exports, wildcards and symlinks.
+Place `from greetings import greet` at the top of a file to bind a
+declaration from `greetings.zop` in the same directory. Select multiple
+names on one line. Dependencies may import their own siblings. Imports
+are local to the file, and selecting a name never re-exports it.
 
-Both drivers ask `zopc --imports` for the sibling names. Each file enters
-the frontend as a byte count, a newline, the exact source and a newline.
-The checked stream and MLIR use the same snapshot. For a bundled program,
-byte offsets refer to this shared buffer. The compiler seed itself must
-remain a single file.
+The compiler indexes declarations in dependency order before checking
+bodies. Each defining module owns its record, case and distinct type
+identities. Two imports of the same declaration share an identity.
+Identically spelled declarations from separate files remain distinct.
+The [geometry example](../../examples/geometry/main.zop) passes a point
+across two modules. Cycles, repeated imports from one module, wildcard
+imports and symlinked dependencies fail. The bootstrap limits a graph
+to 256 files including the entry and 64 levels of dependencies.
+
+Both drivers ask `zopc --imports` for the first files and
+`zopc --dependencies` for each additional set. Each file enters the frontend
+as a byte count, a newline, its exact source and a newline. The checked
+stream and MLIR use the same snapshot. Byte offsets in bundled programs
+refer to that buffer. The compiler seed itself remains a single file.
 
 ```sh
 .zop/zop shadow examples/imports/main.zop

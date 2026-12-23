@@ -68,7 +68,7 @@ fn check_binary env: Map, pos: i64, op: BinaryOp, left: Value, right: Value -> B
     operand = "i"
     if op == BinaryOp.Equal or op == BinaryOp.NotEqual
         t = left.ty
-        if same(t, "b") or (at(t, 0) == 64 and not same(lookup(env, join("type:", typename(t))), "record"))
+        if same(t, "b") or (at(t, 0) == 64 and not same(lookup(env, join("class:", t)), "record"))
             operand = t
 
     require left.ty, operand, pos
@@ -353,8 +353,9 @@ fn kind s: str, p: Cell, env: Map -> str
     if same name, "Map"
         return "m"
 
-    if size(lookup(env, join("type:", name))) > 0
-        return join "@", name
+    tag = lookup env, join("type:", linked(env, join("z_", name)))
+    if size(tag) > 0
+        return tag
 
     error "unknown type", start
     return ""
@@ -525,14 +526,13 @@ fn precedence op: str -> i64
     return 0
 
 fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
-    name = symbol slice(s, start, token_end(s, start))
+    name = linked env, symbol(slice(s, start, token_end(s, start)))
     result = lookup env, name
     if size(result) == 0
         error "unknown name", start
 
     parens = accept s, p, "("
-    target = linked env, name
-    code = cat "func.call @", target, "("
+    code = cat "func.call @", name, "("
     operands = ""
     params = ""
 
@@ -575,7 +575,7 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
 
     if hir()
         value = Value ValueId(start), result
-        event cat(cat("Call ", register(value), " "), result, cat(" ", target, operands))
+        event cat(cat("Call ", register(value), " "), result, cat(" ", name, operands))
         return value
 
     code = cat code, ") : (", params
@@ -583,7 +583,7 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
 
 # The bootstrap stores immutable products in the process arena. Only
 # generated constructors can populate fields. Field indices are static.
-fn constructor name: str, count: i64
+fn constructor name: str, tag: str, count: i64
     if hir()
         args = ""
         i = 0
@@ -591,7 +591,7 @@ fn constructor name: str, count: i64
             args = cat args, " %a", number(i)
             i = i + 1
 
-        signature = cat name, " @", slice(name, 2, size(name))
+        signature = cat name, " ", tag
         event cat("Function ", signature, args)
         event join("Record %r", args)
         finish "%r"
@@ -621,24 +621,34 @@ fn constructor name: str, count: i64
     emit "func.return %r : i64"
     mlir "  }\n"
 
-fn declaration s: str, p: Cell, env: Map, declare: bool
+fn declaration s: str, p: Cell, env: Map, registry: Map, declare: bool
     start = get p
     name = identifier s, p
-    key = join "type:", name
-    symbol = join "z_", name
+    raw = join "z_", name
+    symbol = linked env, raw
+    if declare
+        if same name, "literal"
+            error "reserved runtime symbol", start
+        symbol = declare_symbol env, registry, raw, start
+
     tag = join "@", name
-    if declare and (size(lookup(env, key)) > 0 or size(lookup(env, symbol)) > 0 or same(name, "literal"))
-        error "duplicate type or constructor", start
+    unit = lookup env, "module:name"
+    if size(unit) > 0
+        tag = cat "@", unit, join(".", name)
+
+    if declare
+        put registry, join("type:", symbol), tag
+    key = join "class:", tag
 
     if accept s, p, "distinct"
         expect s, p, "i64"
         end_line s, p
 
         if declare
-            put env, key, "distinct"
-            put env, symbol, tag
-            put env, argument(symbol, 1), "i"
-            put env, join(tag, ".value"), "i"
+            put registry, key, "distinct"
+            put registry, symbol, tag
+            put registry, argument(symbol, 1), "i"
+            put registry, join(tag, ".value"), "i"
         else
             if hir()
                 event cat("Function ", symbol, cat(" ", tag, " %x"))
@@ -665,27 +675,27 @@ fn declaration s: str, p: Cell, env: Map, declare: bool
 
         if cases
             if declare
-                put env, member, number(i)
+                put registry, member, number(i)
         else
             expect s, p, ":"
             t = kind s, p, env
             if declare
-                put env, member, t
-                put env, join(member, ":index"), number(i)
-                put env, argument(symbol, i + 1), t
+                put registry, member, t
+                put registry, join(member, ":index"), number(i)
+                put registry, argument(symbol, i + 1), t
 
         i = i + 1
         end_line s, p
 
     if declare
         if cases
-            put env, key, "cases"
+            put registry, key, "cases"
         else
-            put env, key, "record"
-            put env, symbol, tag
+            put registry, key, "record"
+            put registry, symbol, tag
     else
         if not cases
-            constructor symbol, i
+            constructor symbol, tag, i
 
 fn primary s: str, p: Cell, env: Map, depth: i64 -> Value
     value = atom s, p, env, depth
@@ -694,10 +704,10 @@ fn primary s: str, p: Cell, env: Map, depth: i64 -> Value
         t = value.ty
         member = cat t, ".", identifier(s, p)
         field = lookup env, member
-        if size(field) == 0 or same(lookup(env, join("type:", typename(t))), "cases")
+        if size(field) == 0 or same(lookup(env, join("class:", t)), "cases")
             error "unknown field", pos
 
-        wrapper = same lookup(env, join("type:", typename(t))), "distinct"
+        wrapper = same lookup(env, join("class:", t)), "distinct"
         index = lookup env, join(member, ":index")
         if hir()
             source = register value
@@ -790,9 +800,9 @@ fn atom s: str, p: Cell, env: Map, depth: i64 -> Value
     if not letter(c) or reserved(token)
         error "expected expression", start
 
-    if same lookup(env, join("type:", token)), "cases"
+    tag = lookup env, join("type:", linked(env, join("z_", token)))
+    if same lookup(env, join("class:", tag)), "cases"
         expect s, p, "."
-        tag = join "@", token
         which = lookup env, cat(tag, ".", identifier(s, p))
         if size(which) == 0
             error "unknown case", start
@@ -1075,12 +1085,18 @@ fn block s: str, p: Cell, env: Map, parent: i64, tail: bool -> bool
 
     return exits
 
-fn function s: str, p: Cell, globals: Map, declare: bool
+fn function s: str, p: Cell, globals: Map, registry: Map, declare: bool
     pos = get p
     expect s, p, "fn"
-    name = symbol identifier(s, p)
-    if not runtime() and same(name, "z_literal")
+    raw = symbol identifier(s, p)
+    if not runtime() and same(raw, "z_literal")
         error "reserved runtime symbol", pos
+    if same(raw, "z_main") and size(lookup(globals, "module:prefix")) > 0
+        error "imported module cannot define main", pos
+
+    name = linked globals, raw
+    if declare
+        name = declare_symbol globals, registry, raw, pos
 
     env = scope globals
     parens = accept s, p, "("
@@ -1113,7 +1129,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
 
         count = count + 1
         if declare
-            put globals, argument(name, count), t
+            put registry, argument(name, count), t
 
         if size(params) > 0
             params = join params, ", "
@@ -1132,15 +1148,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
     end_line s, p
 
     if declare
-        if size(lookup(globals, name)) > 0
-            error "duplicate function", pos
-        put globals, name, result
-
-        prefix = lookup globals, "module:prefix"
-        if size(prefix) > 0
-            if same name, "z_main"
-                error "imported module cannot define main", pos
-            put globals, join("link:", name), join(prefix, name)
+        put registry, name, result
 
         while indent(s, p) > 0
             while get(p) < size(s) and at(s, get(p)) != 10
@@ -1151,7 +1159,6 @@ fn function s: str, p: Cell, globals: Map, declare: bool
             next_line s, p
     else
         put env, "result", result
-        name = linked env, name
 
         # Only the process entry materializes an Io value. The external
         # main ABI still takes no arguments on either native backend.
@@ -1181,7 +1188,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
 
         mlir "  }\n"
 
-fn program s: str, start: i64, globals: Map, declare: bool
+fn program s: str, start: i64, globals: Map, registry: Map, declare: bool
     p = cell start
     next_line s, p
 
@@ -1189,14 +1196,12 @@ fn program s: str, start: i64, globals: Map, declare: bool
         if indent(s, p) != 0
             error "unexpected indentation", get(p)
         if same peek(s, p), "from"
-            error "imports must be at the start of the entry file", get(p)
+            error "imports must precede declarations", get(p)
 
         if accept s, p, "type"
-            if size(lookup(globals, "module:prefix")) > 0
-                error "imported modules support functions only", get(p)
-            declaration s, p, globals, declare
+            declaration s, p, globals, registry, declare
         else
-            function s, p, globals, declare
+            function s, p, globals, registry, declare
 
 # Only the compiler parses imports. Drivers fetch the sibling files named
 # by --imports and supply their bytes in that same order.
@@ -1230,12 +1235,24 @@ fn imports s: str, p: Cell, names: Map -> i64
 
     return count
 
+# Local spellings are resolved in the importing file. Only a declaration
+# owns a signature or nominal identity, even in a diamond import graph.
 fn linked env: Map, name: str -> str
-    target = lookup env, join("link:", name)
+    key = cat "link:", lookup(env, "module:prefix"), name
+    target = lookup env, key
     if size(target) > 0
         return target
 
     return name
+
+fn declare_symbol env: Map, registry: Map, name: str, pos: i64 -> str
+    target = join lookup(env, "module:prefix"), name
+    key = join "link:", target
+    if size(lookup(env, key)) > 0 or size(lookup(env, name)) > 0
+        error "duplicate function or type", pos
+
+    put registry, key, target
+    return target
 
 # Each file has a decimal byte count, newline, exact source and newline.
 # Keep offsets in the same buffer so labels and string globals stay unique.
@@ -1257,47 +1274,130 @@ fn frame_end s: str, p: Cell -> i64
     set p, i + 1
     return i + 1 + n
 
-fn bind_module unit: str, local: Map, root: Map, names: Map, pos: i64
-    i = 0
-    name = lookup names, argument(unit, i)
-    while size(name) > 0
-        target = lookup local, join("link:", name)
-        if size(target) == 0
-            error cat("unknown import from ", unit, join(": ", slice(name, 2, size(name)))), pos
-        if size(lookup(root, name)) > 0
-            error "duplicate imported name", pos
+type Modules
+    sources: Map
+    starts: Map
+    prefixes: Map
+    states: Map
+    order: Map
+    count: Cell
+    base: Map
 
-        put root, name, lookup(local, name)
-        put root, join("link:", name), target
-        j = 1
-        while size(lookup(local, argument(name, j))) > 0
-            key = argument name, j
-            put root, key, lookup(local, key)
+# Number modules in discovery order. A driver only needs to append
+# the missing files that the frontend asks for, once per dependency.
+fn discover graph: Modules, files: str, listing: bool
+    queue = table()
+    put queue, "0", ":"
+    total = 1
+    i = 0
+    p = cell 0
+
+    while get(p) < size(files)
+        if i >= total
+            error "unexpected module data", get(p)
+
+        unit = lookup queue, number(i)
+        stop = frame_end files, p
+        source = slice files, 0, stop
+        put graph.sources, unit, source
+        put graph.starts, unit, slice(files, 0, get(p))
+
+        names = table()
+        count = imports source, p, names
+        j = 0
+        while j < count
+            dep = lookup names, number(j)
+            if size(lookup(graph.prefixes, dep)) == 0
+                if total >= 256
+                    error "module limit exceeded", get(p)
+                put graph.prefixes, dep, cat("m", number(total), "_")
+                put queue, number(total), dep
+                total = total + 1
             j = j + 1
 
+        set p, stop + 1
         i = i + 1
-        name = lookup names, argument(unit, i)
+
+    if not listing and i < total
+        error "missing module data", size(files)
+    while i < total
+        event lookup(queue, number(i))
+        i = i + 1
+
+fn bind_module dep: str, graph: Modules, names: Map, registry: Map, prefix: str, pos: i64
+    i = 0
+    name = lookup names, argument(dep, i)
+    while size(name) > 0
+        # Re-exporting another file's import is not implicit.
+        target = join lookup(graph.prefixes, dep), name
+        if not same(lookup(graph.base, join("link:", target)), target)
+            error cat("unknown import from ", dep, join(": ", slice(name, 2, size(name)))), pos
+
+        key = cat "link:", prefix, name
+        if size(lookup(registry, key)) > 0 or size(lookup(registry, name)) > 0
+            error "duplicate imported name", pos
+        put registry, key, target
+
+        i = i + 1
+        name = lookup names, argument(dep, i)
+
+fn module_scope graph: Modules, unit: str, root: Map -> Map
+    if same unit, ":"
+        return root
+
+    env = scope graph.base
+    put env, "module:name", unit
+    put env, "module:prefix", lookup(graph.prefixes, unit)
+    return env
+
+# Resolve dependencies before their users. Index all signatures first
+# so the entry Io policy is known before checking any imported body.
+fn resolve_module graph: Modules, unit: str, root: Map, depth: i64
+    state = lookup graph.states, unit
+    if same state, "done"
+        return
+    if same state, "active"
+        error join("cyclic import of ", unit), 0
+    if depth > 64
+        error "import depth exceeded", 0
+
+    put graph.states, unit, "active"
+    source = lookup graph.sources, unit
+    p = cell size(lookup(graph.starts, unit))
+    names = table()
+    count = imports source, p, names
+    env = module_scope graph, unit, root
+    registry = graph.base
+    if same unit, ":"
+        registry = root
+
+    i = 0
+    while i < count
+        dep = lookup names, number(i)
+        resolve_module graph, dep, root, depth + 1
+        bind_module dep, graph, names, registry, lookup(env, "module:prefix"), get(p)
+        i = i + 1
+
+    program source, get(p), env, registry, true
+    put graph.starts, unit, slice(source, 0, get(p))
+    put graph.states, unit, "done"
+    put graph.order, number(get(graph.count)), unit
+    set graph.count, get(graph.count) + 1
 
 fn main -> i64
     mode = option()
     bundle = same(mode, "--bundle-hir") or same(mode, "--bundle-mlir")
-    if size(mode) > 0 and not hir() and not bundle and not same(mode, "--imports")
+    files = input()
+    if same mode, "--imports"
+        imports files, cell(0), table()
+        return 0
+    if size(mode) > 0 and not hir() and not bundle and not same(mode, "--dependencies")
         error "unknown frontend mode", 0
 
-    files = input()
-    p = cell 0
-    stop = size files
-    if bundle
-        stop = frame_end files, p
-    s = slice files, 0, stop
-
-    names = table()
-    count = imports s, p, names
-    if same mode, "--imports"
+    if same mode, "--dependencies"
+        listing = Modules table(), table(), table(), table(), table(), cell(0), table()
+        discover listing, files, true
         return 0
-    if count > 0 and not bundle
-        error "imports require the Zop driver", 0
-    start = get p
 
     mlir "module {\n"
     mlir "  func.func private @z_literal(i64) -> i64\n"
@@ -1307,7 +1407,15 @@ fn main -> i64
 
     base = builtins()
     globals = scope base
-    program s, start, globals, true
+    graph = Modules table(), table(), table(), table(), table(), cell(0), base
+    if bundle
+        discover graph, files, false
+    else
+        put graph.sources, ":", files
+        if imports(files, cell(0), table()) > 0
+            error "imports require the Zop driver", 0
+
+    resolve_module graph, ":", globals, 0
 
     if runtime()
         require lookup(globals, "main"), "i", 0
@@ -1325,22 +1433,13 @@ fn main -> i64
             put base, "io:entry", "yes"
 
     i = 0
-    while i < count
-        unit = lookup names, number(i)
-        set p, stop + 1
-        stop = frame_end files, p
-        source = slice files, 0, stop
-
-        local = scope base
-        put local, "module:prefix", cat("m", number(i), "_")
-        program source, get(p), local, true
-        bind_module unit, local, globals, names, get(p)
-        program source, get(p), local, false
+    while i < get(graph.count)
+        unit = lookup graph.order, number(i)
+        source = lookup graph.sources, unit
+        start = size lookup(graph.starts, unit)
+        env = module_scope graph, unit, globals
+        program source, start, env, base, false
         i = i + 1
 
-    if bundle and stop + 1 != size(files)
-        error "unexpected module data", stop
-
-    program s, start, globals, false
     mlir "}\n"
     return 0

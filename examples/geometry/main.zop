@@ -1,0 +1,12 @@
+from move import move
+from point import Axis, origin
+
+fn main io: Io -> i64
+    start = origin()
+    right = move start, Axis.Horizontal, 19
+    end = move right, Axis.Vertical, 23
+
+    write io, number(end.x.value + end.y.value)
+    write io, "\n"
+
+    0

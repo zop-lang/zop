@@ -234,7 +234,58 @@ fn check_types(zop: &Path, dir: &Path) {
     }
 }
 
+fn check_module_graph(driver: &Path, dir: &Path) {
+    // Both imports reach the same Point definition. One module returns it
+    // and the other accepts it as an argument.
+    assert_eq!(
+        run(Command::new(driver).args(["shadow", "examples/geometry/main.zop"])).stdout,
+        b"42\n"
+    );
+
+    let root = dir.join("graph");
+    fs::create_dir(&root).unwrap();
+    let entry = root.join("main.zop");
+    let point = "type Point\n    x: i64\n";
+    fs::write(root.join("first.zop"), point).unwrap();
+    fs::write(root.join("second.zop"), point).unwrap();
+    fs::write(
+        root.join("producer.zop"),
+        "from first import Point\n\nfn make -> Point\n    Point 42\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("consumer.zop"),
+        "from second import Point\n\nfn take p: Point -> i64\n    p.x\n",
+    )
+    .unwrap();
+    let program =
+        "from producer import make\nfrom consumer import take\n\nfn main -> i64\n    take make()\n";
+    fs::write(&entry, program).unwrap();
+    let reject = |diagnostic: &str| {
+        let r = Command::new(driver).arg("emit-hir").arg(&entry).output().unwrap();
+        assert_eq!(r.status.code(), Some(1), "{r:?}");
+        assert!(r.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&r.stderr).contains(diagnostic), "{r:?}");
+    };
+    reject("expected second.Point");
+
+    fs::write(
+        root.join("consumer.zop"),
+        "from first import Point\n\nfn take p: Point -> i64\n    p.x\n",
+    )
+    .unwrap();
+    // No direct import of first in the entry file. The driver must discover it.
+    assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"");
+
+    fs::write(&entry, program.replace("import make", "import make, Point")).unwrap();
+    reject("unknown import");
+    fs::write(&entry, program).unwrap();
+    fs::write(root.join("first.zop"), "from producer import make\n").unwrap();
+    reject("cyclic import");
+}
+
 fn check_modules(driver: &Path, dir: &Path) {
+    check_module_graph(driver, dir);
     let entry = dir.join("import test.zop");
     fs::write(
         dir.join("a.zop"),

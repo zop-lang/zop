@@ -28,15 +28,18 @@ mlir=
 if [[ -s $tmp/imports ]]; then
     frame_source "$source_file" > "$tmp/files"
     root=$(dirname -- "$2")
-    while IFS= read -r module; do
-        path="$root/$module.zop"
-        if [[ ! -f $path || -L $path ]]; then
-            echo "cannot open module $path" >&2
-            exit 1
-        fi
-        cat < "$path" > "$tmp/module"
-        frame_source "$tmp/module" >> "$tmp/files"
-    done < "$tmp/imports"
+    while [[ -s $tmp/imports ]]; do
+        while IFS= read -r module; do
+            path="$root/$module.zop"
+            if [[ ! -f $path || -L $path ]]; then
+                echo "cannot open module $path" >&2
+                exit 1
+            fi
+            cat < "$path" > "$tmp/module"
+            frame_source "$tmp/module" >> "$tmp/files"
+        done < "$tmp/imports"
+        "$dir/zopc" --dependencies < "$tmp/files" > "$tmp/imports"
+    done
     source_file="$tmp/files"
     hir=--bundle-hir
     mlir=--bundle-mlir

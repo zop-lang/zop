@@ -174,28 +174,34 @@ fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: 
 
     if z_size(names) > 0
         files = rt_frame text
-        i = 0
-        while i < z_size(names)
-            start = i
-            while z_byte(names, i) != 10
+        while z_size(names) > 0
+            i = 0
+            while i < z_size(names)
+                start = i
+                while z_byte(names, i) != 10
+                    i = i + 1
+                path = z_join root, z_join(z_slice(names, start, i), ".zop")
+
+                # Darwin O_NOFOLLOW | O_NONBLOCK prevents following a sibling
+                # symlink or blocking on an unopened pipe.
+                fd = open rt_cstr(path), 260
+                if fd < 0 or fd >= 2147483648
+                    rt_diagnostic z_join("cannot open module ", z_join(path, "\n"))
+                    return 1
+
+                body = rt_read fd, z_join("cannot read ", path)
+                if close(fd) != 0
+                    rt_die "cannot close module"
+
+                files = z_join files, rt_frame(body)
                 i = i + 1
-            path = z_join root, z_join(z_slice(names, start, i), ".zop")
 
-            # Darwin O_NOFOLLOW | O_NONBLOCK prevents following a sibling
-            # symlink or blocking on an unopened pipe.
-            fd = open rt_cstr(path), 260
-            if fd < 0 or fd >= 2147483648
-                rt_diagnostic z_join("cannot open module ", z_join(path, "\n"))
-                return 1
+            rt_save source, files
+            status = rt_tool compiler, "--dependencies", source, manifest
+            if status != 0
+                return status
+            names = rt_contents manifest
 
-            body = rt_read fd, z_join("cannot read ", path)
-            if close(fd) != 0
-                rt_die "cannot close module"
-
-            files = z_join files, rt_frame(body)
-            i = i + 1
-
-        rt_save source, files
         flag = "--bundle-hir"
         if z_same mode, "emit-mlir"
             flag = "--bundle-mlir"
