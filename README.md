@@ -78,13 +78,13 @@ checkpoints, not supported language releases or versions implied by merging
 code.
 
 The current Rust bootstrap implements indentation-aware lexing, parsing,
-scalar name and type checking, typed high-level intermediate representation,
-flat affine and composed Layout evaluation and slicing, deterministic
-ECMAScript modules, a verifier-gated MLIR scalar pass pipeline, and Cranelift
-just-in-time and object code generation. The JavaScript slice accepts exact
-`i32`, `f64`, `bool`, string, and unit representations. The native executable
-slice accepts only host `fn` code over `i64` while the contracts for tensors,
-ownership, effects, errors, and GPU kernels mature.
+scalar name and type checking, structurally verified typed high-level
+intermediate representation, flat affine and composed Layout evaluation and
+slicing, deterministic ECMAScript modules, a verifier-gated MLIR scalar pass
+pipeline, and Cranelift just-in-time and object code generation. The JavaScript
+slice accepts exact `i32`, `f64`, `bool`, string, and unit representations. The
+native executable slice accepts only host `fn` code over `i64` while the
+contracts for tensors, ownership, effects, errors, and GPU kernels mature.
 
 Building the Rust seed requires Rust 1.95 and LLVM/MLIR 22.
 

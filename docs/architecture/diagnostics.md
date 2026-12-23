@@ -8,6 +8,9 @@ own prose or panicking on invalid input.
 > source-byte span. Source excerpts, related spans, suggestions, and the
 > versioned machine protocol remain target contracts.
 
+Typed HIR verification uses the `Verify` stage and stable `H` codes before any
+target-specific lowering diagnostic can obscure the violated shared invariant.
+
 ## Record
 
 Every rejecting diagnostic contains:

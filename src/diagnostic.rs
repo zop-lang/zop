@@ -21,6 +21,9 @@ pub enum Stage {
     /// Name, type, ownership, effect, or language-rule checking.
     Semantic,
 
+    /// Structural and semantic validation of compiler intermediate representation.
+    Verify,
+
     /// Conversion between verified intermediate representations.
     Lowering,
 

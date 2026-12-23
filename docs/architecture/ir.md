@@ -251,6 +251,9 @@ reference interpreter will execute the same form with a trampoline.
 
 ## Verification
 
+The bootstrap first verifies that typed HIR function and parameter tables have
+dense identities and unique names. Every public target entry repeats that
+check, so constructed or corrupted HIR cannot bypass the frontend contract.
 The bootstrap verifies MLIR after emission, during each registered scalar pass,
 and after the scalar pipeline completes. Its translator rejects every unlisted
 operation before Cranelift construction. Cranelift validates the translated

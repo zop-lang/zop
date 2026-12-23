@@ -3,7 +3,7 @@
 
 //! Multi-Level Intermediate Representation lowering boundary tests.
 
-use zop::{frontend::analyze, mlir::mlir_text};
+use zop::{diagnostic::Stage, frontend::analyze, hir::FunctionId, mlir::mlir_text};
 
 #[test]
 fn scalar_hir_emits_verified_mlir() {
@@ -23,6 +23,17 @@ fn unsupported_scalar_types_stop_at_the_mlir_boundary() {
     let errors = mlir_text(&hir).expect_err("f64 lowering should not exist yet");
 
     assert_eq!(errors[0].code, "M0001");
+}
+
+#[test]
+fn malformed_hir_stops_before_mlir_emission() {
+    let mut hir = analyze("fn answer -> i64\n    42\n").expect("source should type-check");
+    hir.functions[0].id = FunctionId(1);
+
+    let errors = mlir_text(&hir).expect_err("malformed HIR must stop before emission");
+
+    assert_eq!(errors[0].stage, Stage::Verify);
+    assert_eq!(errors[0].code, "H0001");
 }
 
 #[test]

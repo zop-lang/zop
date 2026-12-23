@@ -11,7 +11,8 @@ flowchart LR
     parser --> ast["Syntax tree"]
     ast --> resolver["Name resolution"]
     resolver --> checker["Type, shape, effect, and ownership checking"]
-    checker --> hir["Typed HIR"]
+    checker --> verifier["HIR verification"]
+    verifier --> hir["Verified typed HIR"]
 ```
 
 ## Implemented bootstrap
@@ -38,6 +39,9 @@ enter typed HIR in source order with an explicit destination parameter. Each
 backend evaluates that sequence before placing values in calling-convention
 order. Numeric literals adopt an immediate expected type, but concrete values
 never promote.
+The structural verifier rejects non-dense or ambiguous function and parameter
+tables before HIR reaches MLIR or JavaScript. Expression, call, type, and
+control-flow verification extend this same boundary in later bootstrap slices.
 Control flow, tensors, ownership, effects, and error channels stop with
 structured diagnostics before HIR. Compile-time parameters are not implemented
 in the bootstrap grammar yet.

@@ -8,7 +8,8 @@ Passing one backend or one happy-path program is not enough.
 The bootstrap tests lexer layout and rejection rules, parser structure and
 error recovery, scalar type checking, affine and composed Layout evaluation
 and slicing, verified Multi-Level Intermediate Representation (MLIR) emission
-and scalar canonicalization, contextual numeric literals, direct calls,
+and scalar canonicalization, structural HIR table verification, contextual
+numeric literals, direct calls,
 forward signature resolution, direct and mutual recursive signature cycles,
 local assignments, typed just-in-time (JIT) invocation, and native object
 emission. It also covers deterministic ECMAScript emission, exact `i32`

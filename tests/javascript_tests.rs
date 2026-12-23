@@ -3,7 +3,7 @@
 
 //! Deterministic JavaScript lowering and optimization tests.
 
-use zop::{backend::javascript_text, frontend::analyze, hir::FunctionId};
+use zop::{backend::javascript_text, diagnostic::Stage, frontend::analyze, hir::FunctionId};
 
 #[test]
 fn scalar_hir_emits_a_deterministic_es_module() {
@@ -89,14 +89,15 @@ fn unchecked_i32_division_does_not_acquire_javascript_semantics() {
 }
 
 #[test]
-fn malformed_hir_fails_before_javascript_printing() {
+fn malformed_hir_fails_at_the_shared_verifier() {
     let source = "fn identity value: f64 -> f64\n    value\n";
     let mut hir = analyze(source).expect("source should type-check");
     hir.functions[0].id = FunctionId(1);
 
-    let errors = javascript_text(&hir).expect_err("invalid identifiers must stop");
+    let errors = javascript_text(&hir).expect_err("malformed HIR must stop before lowering");
 
-    assert_eq!(errors[0].code, "J0003");
+    assert_eq!(errors[0].stage, Stage::Verify);
+    assert_eq!(errors[0].code, "H0001");
 }
 
 #[test]
