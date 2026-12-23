@@ -65,8 +65,9 @@ scalar instruction stream, upstream of MLIR. A compiler built with
 `shadow` reads the source once. It captures the interpreter's output and
 exit status, compiles the same bytes through MLIR and Cranelift, then
 compares the native program's standard output byte for byte and checks its
-status. It publishes the output only on agreement. Run it on deterministic
-fixtures. The reference path supports scalar arithmetic, conditionals,
+status. On Apple Silicon, `zop-arm64 shadow` shares a single HIR file
+between the interpreter and ARM64 emitter. Both drivers publish the output
+only on agreement. Run them on deterministic fixtures. The reference path supports scalar arithmetic, conditionals,
 loops, recursion, records, distinct words, case tags, string literals, `write`, `number`, `size`, `same` and
 `join`. Its limits are one million instructions and 128 nested calls.
 

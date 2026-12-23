@@ -6,6 +6,9 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Rebuild the Apple Silicon compiler, runtime and driver with
+  `zop-arm64 bootstrap ./bootstrap -o <directory>`.
+
 - Highlight Zop in VS Code, Neovim and web examples. Use `zop-lsp` for syntax
   diagnostics, hover, document symbols and same-file definitions.
 

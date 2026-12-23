@@ -61,6 +61,8 @@ fn invariant_bootstrap_sources_and_examples_have_clean_syntax_and_navigable_symb
     for source in [
         include_str!("../../../bootstrap/compiler.zop"),
         include_str!("../../../bootstrap/runtime.zop"),
+        include_str!("../../../bootstrap/driver.zop"),
+        include_str!("../../../bootstrap/bootstrap.zop"),
         include_str!("../../../bootstrap/interpreter.zop"),
         include_str!("../../../bootstrap/arm64.zop"),
         include_str!("../../../bootstrap/tape.zop"),

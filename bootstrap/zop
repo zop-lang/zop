@@ -4,20 +4,14 @@
 
 set -euo pipefail
 
-driver=${0##*/}
 dir=$(cd "$(dirname "$0")" && pwd)
 case "$#:${1-}" in
     2:emit-mlir) exec "$dir/zopc" < "$2" ;;
     2:emit-hir) exec "$dir/zopc" --emit-hir < "$2" ;;
-    2:run|2:shadow|2:interpret|2:emit-asm) ;;
+    2:run|2:shadow|2:interpret) ;;
     4:build) [[ $3 == -o ]] || { echo "expected -o <executable>" >&2; exit 2; } ;;
-    *) echo "usage: zop {run|interpret|shadow|emit-hir|emit-mlir|emit-asm} <source> | build <source> -o <executable>" >&2; exit 2 ;;
+    *) echo "usage: zop {run|interpret|shadow|emit-hir|emit-mlir} <source> | build <source> -o <executable>" >&2; exit 2 ;;
 esac
-
-if [[ $1 == emit-asm && $driver != zop-arm64 ]]; then
-    echo "emit-asm requires the zop-arm64 driver" >&2
-    exit 2
-fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -27,13 +21,13 @@ if [[ $1 == shadow ]]; then
     source_file="$tmp/input.zop"
     cat < "$2" > "$source_file"
 fi
-if [[ $1 == interpret || $1 == shadow || $driver == zop-arm64 ]]; then
+if [[ $1 == interpret || $1 == shadow ]]; then
     "$dir/zopc" --emit-hir < "$source_file" > "$tmp/program.hir"
 fi
-case "$1" in
-    emit-asm) "$dir/zop-as" < "$tmp/program.hir"; exit ;;
-    interpret) "$dir/zopi" < "$tmp/program.hir"; exit ;;
-esac
+if [[ $1 == interpret ]]; then
+    "$dir/zopi" < "$tmp/program.hir"
+    exit
+fi
 if [[ $1 == shadow ]]; then
     reference=0
     "$dir/zopi" < "$tmp/program.hir" > "$tmp/reference" 2> "$tmp/errors" || reference=$?
@@ -44,17 +38,8 @@ if [[ $1 == shadow ]]; then
     fi
 fi
 
-case "$driver" in
-    zop)
-        "$dir/zopc" < "$source_file" > "$tmp/program.mlir"
-        "$dir/zop-codegen" < "$tmp/program.mlir" > "$tmp/program.o"
-        ;;
-    zop-arm64)
-        "$dir/zop-as" < "$tmp/program.hir" > "$tmp/program.s"
-        clang -arch arm64 -x assembler -c "$tmp/program.s" -o "$tmp/program.o"
-        ;;
-    *) echo "unknown Zop driver" >&2; exit 2 ;;
-esac
+"$dir/zopc" < "$source_file" > "$tmp/program.mlir"
+"$dir/zop-codegen" < "$tmp/program.mlir" > "$tmp/program.o"
 clang "$tmp/program.o" "$dir/runtime.o" -o "$tmp/program"
 case "$1" in
     build) mv "$tmp/program" "$4" ;;

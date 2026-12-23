@@ -215,7 +215,7 @@ fn builtin env: Map, name: str, sig: str
 # Only the trusted runtime translation unit uses system symbols and raw
 # addresses. User calls always resolve in the separate z_ namespace.
 fn runtime -> bool
-    return same option(), "--runtime"
+    return same(option(), "--runtime") or same(option(), "--driver")
 
 fn symbol name: str -> str
     if runtime()
@@ -224,7 +224,30 @@ fn symbol name: str -> str
 
 fn runtime_builtins -> Map
     env = table()
-    builtin env, "z_main", "i"
+    if same option(), "--driver"
+        # The trusted driver defines z_main alongside the runtime. Ordinary
+        # source has no binding for any file or process primitive.
+        builtin env, "_NSGetArgv", "i"
+        builtin env, "_NSGetEnviron", "i"
+        builtin env, "_NSGetExecutablePath", "iii"
+        builtin env, "realpath", "iii"
+        builtin env, "mkdtemp", "ii"
+        builtin env, "mkdir", "iii"
+        builtin env, "creat", "iii"
+        builtin env, "unlink", "ii"
+        builtin env, "rmdir", "ii"
+        builtin env, "rename", "iii"
+        builtin env, "open", "iii"
+        builtin env, "close", "ii"
+        builtin env, "posix_spawn_file_actions_init", "ii"
+        builtin env, "posix_spawn_file_actions_addopen", "iiiiii"
+        builtin env, "posix_spawn_file_actions_destroy", "ii"
+        builtin env, "posix_spawn", "iiiiiii"
+        builtin env, "waitpid", "iiii"
+        builtin env, "getrlimit", "iii"
+        builtin env, "setrlimit", "iii"
+    else
+        builtin env, "z_main", "i"
     builtin env, "rt_state", "i"
     builtin env, "rt_word", "ii"
     builtin env, "rt_store", "vii"
