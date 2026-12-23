@@ -183,7 +183,11 @@ void z_write(z_str text) {
 
 z_i64 z_main(void);
 
-int main(void) {
+static z_str option;
+z_str z_option(void) { return option; }
+
+int main(int argc, char **argv) {
+    option = z_literal(argc > 1 ? argv[1] : "");
     z_i64 code = z_main();
     if (code < 0 || code > 255) die("exit status out of range");
     if (used && (fwrite(output, 1, used, stdout) != used || fflush(stdout))) die("stdout write failed");

@@ -208,12 +208,13 @@ fn builtin(env: Map, name: str, sig: str)
             args = join(args, ", ")
         args = join(args, "i64")
         i = i + 1
-    write(cat("  func.func private @", name, "("))
-    write(cat(args, ") -> ", result_type(result)))
-    write("\n")
+    mlir(cat("  func.func private @", name, "("))
+    mlir(cat(args, ") -> ", result_type(result)))
+    mlir("\n")
 
 fn builtins -> Map
     env = table()
+    builtin(env, "z_option", "s")
     builtin(env, "z_input", "s")
     builtin(env, "z_write", "vs")
     builtin(env, "z_error", "vsi")
@@ -277,8 +278,41 @@ fn cat(a: str, b: str, c: str) -> str
 
 # The byte offset is unique within a module. Distinct prefixes separate
 # source values, local slots and control-flow labels at the same offset.
+# The interpreter consumes the checked stream. It never parses MLIR.
+fn hir -> bool
+    return same(option(), "--emit-hir")
+
+fn mlir(text: str)
+    if not hir()
+        write(text)
+
+fn event(line: str)
+    write(join(line, "\n"))
+
+fn constant(pos: i64, t: str, literal: str) -> Value
+    if hir()
+        value = Value(ValueId(pos), t)
+        event(cat(cat("Const ", register(value), " "), t, join(" ", literal)))
+        return value
+    return temporary(pos, t, cat("arith.constant ", literal, " : i64"))
+
+fn jump(target: str)
+    if hir()
+        event(join("Jump ", target))
+    else
+        emit(join("cf.br ", target))
+
+fn finish(value: str)
+    if hir()
+        event(join("Return ", value))
+    else
+        if size(value) == 0
+            emit("func.return")
+        else
+            emit(cat("func.return ", value, " : i64"))
+
 fn emit(code: str)
-    write(cat("    ", code, "\n"))
+    mlir(cat("    ", code, "\n"))
 
 fn define(name: str, code: str)
     emit(cat(name, " = ", code))
@@ -292,6 +326,9 @@ fn temporary(pos: i64, t: str, code: str) -> Value
     return value
 
 fn store(value: str, slot: str)
+    if hir()
+        event(cat("Store ", slot, join(" ", value)))
+        return
     emit(join(cat("memref.store ", value, ", "), join(slot, "[] : memref<i64>")))
 
 fn allocate(env: Map, name: str, pos: i64, t: str) -> str
@@ -302,23 +339,33 @@ fn allocate(env: Map, name: str, pos: i64, t: str) -> str
     return slot
 
 fn load(env: Map, pos: i64, slot: str) -> Value
+    if hir()
+        value = Value(ValueId(pos), lookup(env, slot))
+        event(cat(cat("Read ", register(value), " "), value.ty, join(" ", slot)))
+        return value
     return temporary(pos, lookup(env, slot), cat("memref.load ", slot, "[] : memref<i64>"))
 
 fn binary(op: str, a: str, b: str) -> str
     return join(cat(op, " ", a), join(", ", b))
 
 fn branch(test: str, yes: str, no: str)
+    if hir()
+        event(cat(cat("Branch ", test, " "), yes, join(" ", no)))
+        return
     cond = join(test, "_cond")
     define(cond, cat("arith.cmpi ne, ", test, ", %zero : i64"))
     emit(join(binary("cf.cond_br", cond, yes), join(", ", no)))
 
 fn label(name: str)
-    write(join(name, ":\n"))
+    if hir()
+        event(join("Label ", name))
+        return
+    mlir(join(name, ":\n"))
 
 # String globals contain a trailing NUL. Source literals cannot contain
 # literal NUL bytes. MLIR uses a hex escape for carriage returns.
 fn string_global(pos: i64, token: str)
-    write(cat("  llvm.mlir.global private constant @s", number(pos), "(\""))
+    mlir(cat("  llvm.mlir.global private constant @s", number(pos), "(\""))
     i = 1
     while i < size(token) - 1
         start = i
@@ -327,10 +374,10 @@ fn string_global(pos: i64, token: str)
         i = i + 1
         part = slice(token, start, i)
         if same(part, "\\r")
-            write("\\0D")
+            mlir("\\0D")
         else
-            write(part)
-    write("\\00\")\n")
+            mlir(part)
+    mlir("\\00\")\n")
 
 fn string_value(start: i64) -> Value
     id = number(start)
@@ -360,6 +407,7 @@ fn call(s: str, p: Cell, env: Map, start: i64, depth: i64) -> Value
         error("unknown name", start)
     parens = accept(s, p, "(")
     code = cat("func.call @", name, "(")
+    operands = ""
     params = ""
     i = 1
     wanted = lookup(env, argument(name, i))
@@ -372,12 +420,18 @@ fn call(s: str, p: Cell, env: Map, start: i64, depth: i64) -> Value
             params = join(params, ", ")
         arg = expression(s, p, env, 1, depth + 1)
         require(arg.ty, wanted, start)
+        if hir()
+            operands = cat(operands, " ", register(arg))
         code = join(code, register(arg))
         params = join(params, "i64")
         i = i + 1
         wanted = lookup(env, argument(name, i))
     if parens
         expect(s, p, ")")
+    if hir()
+        value = Value(ValueId(start), result)
+        event(cat(cat("Call ", register(value), " "), result, cat(" ", name, operands)))
+        return value
     code = cat(code, ") : (", params)
     return temporary(start, result, cat(code, ") -> ", result_type(result)))
 
@@ -391,8 +445,8 @@ fn constructor(name: str, count: i64)
             params = join(params, ", ")
         params = join(params, cat("%a", number(i), ": i64"))
         i = i + 1
-    write(cat("  func.func @", name, "("))
-    write(join(params, ") -> i64 {\n"))
+    mlir(cat("  func.func @", name, "("))
+    mlir(join(params, ") -> i64 {\n"))
     define("%n", cat("arith.constant ", number(count), " : i64"))
     define("%r", "func.call @zop_record(%n) : (i64) -> i64")
     i = 0
@@ -403,7 +457,7 @@ fn constructor(name: str, count: i64)
         emit(cat("func.call @zop_init(%r, %i", args, ") : (i64, i64, i64) -> ()"))
         i = i + 1
     emit("func.return %r : i64")
-    write("  }\n")
+    mlir("  }\n")
 
 fn declaration(s: str, p: Cell, env: Map, declare: bool)
     start = get(p)
@@ -422,7 +476,7 @@ fn declaration(s: str, p: Cell, env: Map, declare: bool)
             put(env, argument(symbol, 1), "i")
             put(env, join(tag, ".value"), "i")
         else
-            write(cat("  func.func @", symbol, "(%x: i64) -> i64 { func.return %x : i64 }\n"))
+            mlir(cat("  func.func @", symbol, "(%x: i64) -> i64 { func.return %x : i64 }\n"))
         return
     end_line(s, p)
     depth = indent(s, p)
@@ -490,7 +544,7 @@ fn decimal(token: str, start: i64) -> str
             j = j + 1
         if j < size(limit) and byte(digits, j) > byte(limit, j)
             error("integer out of range", start)
-    return cat("arith.constant ", digits, " : i64")
+    return digits
 
 fn atom(s: str, p: Cell, env: Map, depth: i64) -> Value
     start = get(p)
@@ -499,27 +553,39 @@ fn atom(s: str, p: Cell, env: Map, depth: i64) -> Value
     token = take(s, p)
     c = byte(token, 0)
     if digit(c)
-        return temporary(start, "i", decimal(token, start))
+        return constant(start, "i", decimal(token, start))
     if c == 34
+        if hir()
+            value = Value(ValueId(start), "s")
+            event(cat("String ", register(value), join(" ", token)))
+            return value
         return string_value(start)
     if same(token, "true")
-        return temporary(start, "b", "arith.constant 1 : i64")
+        return constant(start, "b", "1")
     if same(token, "false")
-        return temporary(start, "b", "arith.constant 0 : i64")
+        return constant(start, "b", "0")
     if same(token, "(")
         inner = expression(s, p, env, 1, depth + 1)
         expect(s, p, ")")
         return inner
     if same(token, "-") and accept(s, p, "9223372036854775808")
-        return temporary(start, "i", "arith.constant -9223372036854775808 : i64")
+        return constant(start, "i", "-9223372036854775808")
     if same(token, "not") or same(token, "-") or same(token, "+")
         operand = primary(s, p, env, depth + 1)
         if same(token, "not")
             require(operand.ty, "b", start)
+            if hir()
+                value = Value(ValueId(start), "b")
+                event(cat("Not ", register(value), join(" ", register(operand))))
+                return value
             return temporary(start, "b", cat("arith.xori %one, ", register(operand), " : i64"))
         require(operand.ty, "i", start)
         if same(token, "+")
             return operand
+        if hir()
+            value = Value(ValueId(start), "i")
+            event(cat("CheckedNegate ", register(value), join(" ", register(operand))))
+            return value
         return temporary(start, "i", cat("arith.subi %zero, ", register(operand), " {zop.checked} : i64"))
     if not letter(c) or reserved(token)
         error("expected expression", start)
@@ -580,7 +646,38 @@ fn division(pos: i64, op: BinaryOp, a: str, b: str) -> str
     define(product, join(binary("arith.muli", b, q), " : i64"))
     return join(binary("arith.subi", a, product), " : i64")
 
+fn spelling(op: BinaryOp) -> str
+    if op == BinaryOp.CheckedAdd
+        return "CheckedAdd"
+    if op == BinaryOp.CheckedSubtract
+        return "CheckedSubtract"
+    if op == BinaryOp.CheckedMultiply
+        return "CheckedMultiply"
+    if op == BinaryOp.FloorDivide
+        return "FloorDivide"
+    if op == BinaryOp.FloorModulo
+        return "FloorModulo"
+    if op == BinaryOp.Equal
+        return "Equal"
+    if op == BinaryOp.NotEqual
+        return "NotEqual"
+    if op == BinaryOp.Less
+        return "Less"
+    if op == BinaryOp.LessEqual
+        return "LessEqual"
+    if op == BinaryOp.Greater
+        return "Greater"
+    if op == BinaryOp.GreaterEqual
+        return "GreaterEqual"
+    error("unknown binary operation", 0)
+    return ""
+
 fn lower_binary(node: Binary) -> Value
+    if hir()
+        head = cat(spelling(node.op), " ", register(node.result))
+        operands = cat(register(node.left), " ", register(node.right))
+        event(cat(head, join(" ", node.result.ty), join(" ", operands)))
+        return node.result
     a = register(node.left)
     b = register(node.right)
     pos = node.result.id.value
@@ -619,7 +716,7 @@ fn expression(s: str, p: Cell, env: Map, minimum: i64, depth: i64) -> Value
             right = expression(s, p, env, power + 1, depth + 1)
             require(right.ty, "b", pos)
             store(register(right), slot)
-            emit(join("cf.br ", done))
+            jump(done)
             label(done)
             left = load(env, pos, slot)
         else
@@ -656,14 +753,14 @@ fn statement(s: str, p: Cell, env: Map, depth: i64) -> bool
         label(yes)
         exits = block(s, p, scope(env), depth)
         if not exits
-            emit(join("cf.br ", done))
+            jump(done)
         label(no)
         other = false
         if indent(s, p) == depth and accept(s, p, "else")
             end_line(s, p)
             other = block(s, p, scope(env), depth)
         if not other
-            emit(join("cf.br ", done))
+            jump(done)
         if exits and other
             return true
         label(done)
@@ -671,7 +768,7 @@ fn statement(s: str, p: Cell, env: Map, depth: i64) -> bool
     if accept(s, p, "while")
         test = join("^loop", id)
         body = join("^body", id)
-        emit(join("cf.br ", test))
+        jump(test)
         label(test)
         cond = expression(s, p, env, 1, 0)
         require(cond.ty, "b", start)
@@ -679,14 +776,14 @@ fn statement(s: str, p: Cell, env: Map, depth: i64) -> bool
         branch(register(cond), body, done)
         label(body)
         if not block(s, p, scope(env), depth)
-            emit(join("cf.br ", test))
+            jump(test)
         label(done)
         return false
     explicit = accept(s, p, "return")
     result = lookup(env, "result")
     if explicit and (get(p) == size(s) or at(s, get(p)) == 10)
         require("v", result, start)
-        emit("func.return")
+        finish("")
         end_line(s, p)
         return true
     if not explicit and letter(at(s, start))
@@ -703,9 +800,9 @@ fn statement(s: str, p: Cell, env: Map, depth: i64) -> bool
     if explicit or (indent(s, p) < depth and not same(t, "v") and not same(result, "v"))
         require(t, result, start)
         if same(t, "v")
-            emit("func.return")
+            finish("")
         else
-            emit(cat("func.return ", register(value), " : i64"))
+            finish(register(value))
         return true
     return false
 
@@ -734,6 +831,7 @@ fn function(s: str, p: Cell, globals: Map, declare: bool)
     parens = accept(s, p, "(")
     params = ""
     init = ""
+    bindings = ""
     count = 0
     while letter(at(s, get(p)))
         id = number(get(p))
@@ -749,6 +847,8 @@ fn function(s: str, p: Cell, globals: Map, declare: bool)
         init = cat(init, join("    ", slot), " = memref.alloca() : memref<i64>\n")
         init = join(init, cat("    memref.store ", arg, ", "))
         init = cat(init, slot, "[] : memref<i64>\n")
+        if hir()
+            bindings = cat(bindings, " ", slot)
         count = count + 1
         if declare
             put(globals, argument(name, count), t)
@@ -772,25 +872,27 @@ fn function(s: str, p: Cell, globals: Map, declare: bool)
             while get(p) < size(s) and at(s, get(p)) != 10
                 start = get(p)
                 token = take(s, p)
-                if byte(token, 0) == 34
+                if byte(token, 0) == 34 and not hir()
                     string_global(start, token)
             next_line(s, p)
     else
         put(env, "result", result)
-        write(cat("  func.func @", name, "("))
-        write(cat(params, ") -> ", result_type(result)))
-        write(" {\n")
+        if hir()
+            event(cat(cat("Function ", name, " "), result, bindings))
+        mlir(cat("  func.func @", name, "("))
+        mlir(cat(params, ") -> ", result_type(result)))
+        mlir(" {\n")
         emit("%zero = arith.constant 0 : i64")
         emit("%one = arith.constant 1 : i64")
         emit("%min = arith.constant -9223372036854775808 : i64")
         emit("%neg = arith.constant -1 : i64")
-        write(init)
+        mlir(init)
         exits = block(s, p, env, 0)
         if not exits
             if not same(result, "v")
                 error("missing return value", pos)
-            emit("func.return")
-        write("  }\n")
+            finish("")
+        mlir("  }\n")
 
 fn program(s: str, globals: Map, declare: bool)
     p = cell(0)
@@ -799,21 +901,25 @@ fn program(s: str, globals: Map, declare: bool)
         if indent(s, p) != 0
             error("unexpected indentation", get(p))
         if accept(s, p, "type")
+            if hir()
+                error("reference execution does not support nominal declarations", get(p))
             declaration(s, p, globals, declare)
         else
             function(s, p, globals, declare)
 
 fn main -> i64
+    if size(option()) > 0 and not hir()
+        error("unknown frontend mode", 0)
     s = input()
-    write("module {\n")
-    write("  func.func private @z_literal(i64) -> i64\n")
-    write("  func.func private @zop_record(i64) -> i64\n")
-    write("  func.func private @zop_init(i64, i64, i64) -> ()\n")
-    write("  func.func private @zop_field(i64, i64) -> i64\n")
+    mlir("module {\n")
+    mlir("  func.func private @z_literal(i64) -> i64\n")
+    mlir("  func.func private @zop_record(i64) -> i64\n")
+    mlir("  func.func private @zop_init(i64, i64, i64) -> ()\n")
+    mlir("  func.func private @zop_field(i64, i64) -> i64\n")
     globals = builtins()
     program(s, globals, true)
     if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 1))) > 0
         error("expected fn main -> i64", 0)
     program(s, globals, false)
-    write("}\n")
+    mlir("}\n")
     return 0

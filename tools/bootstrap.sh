@@ -52,5 +52,11 @@ cmp "$work/3/compiler.mlir" "$work/compiler.mlir"
 cmp "$work/2/compiler.o" "$work/3/compiler.o"
 cmp "$work/2/zopc" "$work/3/zopc"
 
-mv "$work/3/zopc" "$work/zop-codegen" "$work/zop" "$work/runtime.o" "$out/"
+# The checked stream is interpreted by an ordinary Zop program built with
+# the candidate compiler. A missing interpreter invalidates the install.
+"$work/3/zopc" < "$root/bootstrap/interpreter.zop" > "$work/interpreter.mlir"
+"$work/zop-codegen" < "$work/interpreter.mlir" > "$work/interpreter.o"
+clang "$work/interpreter.o" "$work/runtime.o" -o "$work/zopi"
+
+mv "$work/3/zopc" "$work/zopi" "$work/zop-codegen" "$work/zop" "$work/runtime.o" "$out/"
 echo "Stages 2 and 3 match (MLIR, object, executable). Built $out/zop"

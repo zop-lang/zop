@@ -9,7 +9,7 @@ ahead-of-time (AOT) artifacts.
 > bootstrap now reaches verified MLIR, Cranelift JIT execution, and native
 > object emission for `i64` scalar host functions. It also emits deterministic
 > ECMAScript modules for a restricted scalar subset. Browser objects, tensor
-> lowering, the reference interpreter, ownership, effects, graphics processing
+> lowering, ownership, effects, graphics processing
 > unit (GPU) code generation and production cutover remain open. A separate
 > [experimental compiler](self-hosting.md) self-hosts through MLIR and Cranelift.
 
@@ -23,7 +23,7 @@ flowchart LR
     place --> mlir["MLIR optimization"]
     place --> browser["Browser IR"]
     mlir --> base["CLIF-ready MLIR"]
-    base --> oracle["Reference interpreter"]
+    hir --> oracle["Reference interpreter"]
     base --> translator["MLIR -> CLIF"]
     translator --> cranelift["Cranelift"]
     cranelift --> jit["JIT memory"]
@@ -34,8 +34,9 @@ flowchart LR
 High-level intermediate representation (HIR) records Zop semantics after
 name and type checking. Target placement preserves browser structure in browser
 IR or sends tensor and native computation to MLIR. MLIR rewrites tensor
-operations into explicit control flow and memory access. A planned small
-interpreter will define the behavior of that restricted form. The native
+operations into explicit control flow and memory access. The experimental
+[scalar interpreter](testing.md#semantic-oracle) evaluates checked operations
+before those transformations. The native
 backend translates the same form to Cranelift intermediate representation
 (CLIF).
 
