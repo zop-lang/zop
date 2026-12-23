@@ -255,10 +255,7 @@ fn check_shadow(zop: &Path, dir: &Path) {
         run(Command::new(zop).args(["shadow", "examples/fibonacci.zop"])).stdout,
         b"0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n"
     );
-    let rejected = Command::new(zop).args(["shadow", "examples/records.zop"]).output().unwrap();
-    assert!(!rejected.status.success());
-    assert!(rejected.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("nominal declarations"));
+    assert_eq!(run(Command::new(zop).args(["shadow", "examples/records.zop"])).stdout, b"ok 7");
 }
 
 fn check_disagreement(zop: &Path, dir: &Path) {
