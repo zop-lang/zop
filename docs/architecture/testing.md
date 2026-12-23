@@ -28,7 +28,7 @@ The web conformance suite parses the machine-readable
 runtime source evaluation, and independently parses and validates the reference
 WebGPU Shading Language fixture with Naga.
 
-The semantic oracle, tensor corpus, ownership checker, effect system, and
+The full semantic oracle, tensor corpus, ownership checker, effect system, and
 graphics processing unit (GPU) execution suite below are release gates. They
 are not implemented yet.
 
@@ -52,13 +52,45 @@ as the reference.
 
 ## Semantic oracle
 
-A planned small interpreter will define the behavior of restricted MLIR
-independently of Cranelift. Every supported CPU operation has one interpreter
-case, one JIT case, and one ahead-of-time (AOT) case. Tests compare values,
-output, and failure class.
+Run the [Zop interpreter](../../bootstrap/interpreter.zop) on the checked
+scalar instruction stream, upstream of MLIR. A compiler built with
+`tools/bootstrap.sh` installs both execution paths.
 
-The interpreter never runs because native compilation failed. It exists only
-for tests and debugging.
+```sh
+.zop/zop emit-hir examples/fibonacci.zop
+.zop/zop interpret examples/fibonacci.zop
+.zop/zop shadow examples/fibonacci.zop
+```
+
+`shadow` reads the source once. It captures the interpreter's output and
+exit status, compiles the same bytes through MLIR and Cranelift, then
+compares the native program's standard output byte for byte and checks its
+status. It publishes the output only on agreement. Run it on deterministic
+fixtures. The reference path supports scalar arithmetic, conditionals,
+loops, recursion, string literals, `write`, `number`, `size`, `same` and
+`join`. Its limits are one million instructions and 128 nested calls.
+
+A mismatch, a diagnostic, a missing tool or a reference status of 128 or
+higher fails the comparison. The reference path rejects nominal type
+declarations. It cannot certify trap equivalence, arbitrary I/O, cells,
+maps or compiler self-builds. Normal `run` and `build` always use native
+code. A failed build never retries with the interpreter.
+
+### Criteria for replacing a backend
+
+Keep the existing target on by default. For each proposed replacement,
+record the target, compiler revisions, optimization level and input corpus.
+Count every input, including unsupported programs and timeouts. Require
+agreement on every declared case with no unexplained exclusions. Compare
+diagnostics for invalid sources and failure classes for traps separately.
+Keep minimized counterexamples in the corpus. A zero-mismatch run is
+evidence for its tested domain. It cannot establish universal equivalence.
+
+Before retiring a compiler component, also reproduce the compiler with
+the candidate, pass the relevant ABI and performance checks, and repeat
+on every supported host. Compare program behavior across different code
+generators. Compare exact artifact bytes only for repeated builds with
+the same generator and settings.
 
 ## Language contract
 

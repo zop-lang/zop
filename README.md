@@ -43,12 +43,16 @@ The first build uses Rust 1.95 and LLVM/MLIR 22 as described below.
 ```sh
 tools/bootstrap.sh
 .zop/zop run examples/fibonacci.zop
+.zop/zop emit-hir examples/fibonacci.zop
+.zop/zop interpret examples/fibonacci.zop
+.zop/zop shadow examples/fibonacci.zop
 .zop/zop emit-mlir examples/fibonacci.zop
 .zop/zop build examples/fibonacci.zop -o fib
 ./fib
 ```
 
-After editing the compiler, rebuild with the installed compiler and Clang.
+See [shadow testing](docs/architecture/testing.md#semantic-oracle) for the
+supported programs and comparison limits. After editing the compiler, rebuild with the installed compiler and Clang.
 This command needs no Rust toolchain.
 
 ```sh

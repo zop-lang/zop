@@ -35,6 +35,13 @@ again to pick up Rust changes. Add a language feature before using it in
 the compiler. Keep the seed building the checked-in source until a
 replacement bootstrap root is pinned.
 
+### Typed operations
+
+The frontend resolves scalar operators into [typed HIR](ir.md#scalar-hir-in-zop).
+The installer uses the rebuilt compiler to build the reference interpreter
+as an ordinary Zop program. The previous bootstrap predates nominal types.
+Build this version once with the Rust seed before using it to rebuild itself.
+
 ### Native boundary
 
 The frontend uses `func` for signatures and calls, `arith` for scalar
@@ -70,6 +77,11 @@ operators round the quotient down and give a nonzero remainder the
 divisor's sign. Overflow and invalid division trap at runtime. Compile-time
 trap diagnostics remain open. The Rust native backend still has the
 [numeric limitations](numerics.md) of its own bootstrap.
+
+The native frontend supports immutable records with positional construction,
+field selection, enumerations with payload-free cases and distinct i64
+wrappers with explicit construction and a value field. Declare types before
+their uses. See [records.zop](../../examples/records.zop).
 
 The bootstrap types `str`, `Cell` and `Map` and the functions listed in
 `builtins` are a temporary runtime interface. The compiler accepts ASCII

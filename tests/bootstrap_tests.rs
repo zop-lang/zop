@@ -42,12 +42,28 @@ fn invariant_self_hosting_reaches_a_fixed_point_and_runs_new_programs() {
     fs::write(&path, format!("{example}\nfn main -> i64\n    write(number(answer()))\n    0\n"))
         .unwrap();
     assert_eq!(run(Command::new(&zop).arg("run").arg(path)).stdout, native.to_string().as_bytes());
+    let records = run(Command::new(&zop).args(["run", "examples/records.zop"]));
+    assert_eq!(records.stdout, b"ok 7");
+    check_types(&zop, &dir);
     check_execution(&zop, &dir);
     check_division(&zop, &dir);
+    check_shadow(&zop, &dir);
+    check_disagreement(&zop, &dir);
     check_rejections(&zop, &dir);
 
+    // Interpreting the checked program must not invoke the native pipeline.
+    let hir = run(Command::new(&zop).args(["emit-hir", "examples/fibonacci.zop"]));
+    let reference = run(Command::new(&zop).args(["interpret", "examples/fibonacci.zop"]));
     // A missing code generator must leave an existing executable alone.
     fs::remove_file(next.join("zop-codegen")).unwrap();
+    assert_eq!(
+        run(Command::new(&zop).args(["emit-hir", "examples/fibonacci.zop"])).stdout,
+        hir.stdout
+    );
+    assert_eq!(
+        run(Command::new(&zop).args(["interpret", "examples/fibonacci.zop"])).stdout,
+        reference.stdout
+    );
     let destination = dir.join("previous");
     fs::write(&destination, b"previous").unwrap();
     let result = Command::new(&zop)
@@ -117,32 +133,41 @@ fn odd n: i64 -> bool
 // rounds in a different direction for negative non-integral quotients.
 fn check_division(zop: &Path, dir: &Path) {
     let source = dir.join("floor.zop");
-    fs::write(
-        &source,
-        r#"fn pair a: i64, b: i64
+    // Separate processes bound the reference interpreter's process arena.
+    let mut text = String::new();
+    for start in (-128..128).step_by(32) {
+        let end = start + 32;
+        let edges = if end == 128 {
+            "    pair(-9223372036854775808, 3)\n    pair(9223372036854775807, -9223372036854775808)\n"
+        } else {
+            ""
+        };
+        fs::write(
+            &source,
+            format!(
+                r#"fn pair a: i64, b: i64
     write(number(a // b))
     write(" ")
     write(number(a % b))
     write("\n")
 
 fn main -> i64
-    a = -128
-    while a < 128
+    a = {start}
+    while a < {end}
         b = -128
         while b < 128
             if b != 0
                 pair(a, b)
             b = b + 1
         a = a + 1
-    pair(-9223372036854775808, 3)
-    pair(9223372036854775807, -9223372036854775808)
-    return 0
-"#,
-    )
-    .unwrap();
-
-    let output = run(Command::new(zop).arg("run").arg(source));
-    let text = String::from_utf8(output.stdout).unwrap();
+{edges}    return 0
+"#
+            ),
+        )
+        .unwrap();
+        let output = run(Command::new(zop).arg("shadow").arg(&source));
+        text.push_str(std::str::from_utf8(&output.stdout).unwrap());
+    }
     let mut rows = text.lines();
     let values = i8::MIN..=i8::MAX;
     let pairs = values.clone().flat_map(|a| {
@@ -181,4 +206,70 @@ fn check_rejections(zop: &Path, dir: &Path) {
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(error.contains(diagnostic) && error.contains("at byte"), "{error}");
     }
+}
+
+fn check_types(zop: &Path, dir: &Path) {
+    let path = dir.join("types.zop");
+    for (body, diagnostic) in [
+        ("a = A(3)\n    b = B(3)\n    a = b", "expected A"),
+        ("x = Point(true)", "expected i64"),
+        ("x = Point(1).invalid", "unknown field"),
+        ("x = Kind.Missing", "unknown case"),
+        ("x = Kind.A == Other.A", "expected Kind"),
+        ("x = Kind.A + 2", "expected i64"),
+        ("x = A(4) + 1", "expected i64"),
+        ("x = Point(1) == Point(1)", "expected i64"),
+    ] {
+        let source = format!(
+            "type A distinct i64\ntype B distinct i64\ntype Point\n    x: i64\ntype Kind\n    case A\ntype Other\n    case A\nfn main -> i64\n    {body}\n    return 0\n"
+        );
+        fs::write(&path, source).unwrap();
+        let output = Command::new(zop).arg("emit-mlir").arg(&path).output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{body}: {error}");
+        assert!(error.contains(diagnostic), "{body}: {error}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+fn check_shadow(zop: &Path, dir: &Path) {
+    let source = dir.join("lazy.zop");
+    fs::write(
+        &source,
+        r#"fn main -> i64
+    if false and 1 // 0 == 1
+        return 3
+    write(number(-7 % 3))
+    return 0
+"#,
+    )
+    .unwrap();
+    let tape = run(Command::new(zop).arg("emit-hir").arg(&source));
+    let text = std::str::from_utf8(&tape.stdout).unwrap();
+    assert!(text.contains("FloorModulo ") && text.contains("FloorDivide "));
+    assert!(!text.contains("arith.") && !text.contains("memref."));
+    for mode in ["interpret", "shadow"] {
+        assert_eq!(run(Command::new(zop).arg(mode).arg(&source)).stdout, b"2");
+    }
+    assert_eq!(
+        run(Command::new(zop).args(["shadow", "examples/fibonacci.zop"])).stdout,
+        b"0\n1\n1\n2\n3\n5\n8\n13\n21\n34\n"
+    );
+    let rejected = Command::new(zop).args(["shadow", "examples/records.zop"]).output().unwrap();
+    assert!(!rejected.status.success());
+    assert!(rejected.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("nominal declarations"));
+}
+
+fn check_disagreement(zop: &Path, dir: &Path) {
+    // Both processes return success. The output alone must veto parity.
+    let wrong = dir.join("wrong.zop");
+    let interpreter = dir.join("zopi");
+    fs::write(&wrong, "fn main -> i64\n    write(\"wrong\")\n    return 0\n").unwrap();
+    run(Command::new(zop).arg("build").arg(&wrong).arg("-o").arg(&interpreter));
+    let driver = dir.join("zop");
+    let shadow = Command::new(driver).args(["shadow", "examples/fibonacci.zop"]).output().unwrap();
+    assert_eq!(shadow.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&shadow.stderr).contains("shadow mismatch"));
+    assert!(shadow.stdout.is_empty());
 }

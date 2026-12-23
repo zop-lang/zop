@@ -23,6 +23,40 @@ code.
 
 <!-- markdownlint-enable MD013 -->
 
+## Scalar HIR in Zop
+
+The self-hosted [frontend](../../bootstrap/compiler.zop) assigns each
+expression a `ValueId` from its source offset. `Value` pairs the ID with a
+resolved type key. `check_binary` consumes typed operands in source order
+and constructs a `Binary` with a `BinaryOp` and a typed result. The
+operator distinguishes checked arithmetic, comparisons, floor division
+and floor modulo. It has no generic remainder whose sign convention is
+left to a target.
+
+The checker streams these operations to a consumer. It lowers `and` and
+`or` to branches that evaluate only the selected operand. Function
+boundaries, local slots and branch targets are explicit. The initial
+representation covers scalar execution. It does not yet encode ownership,
+shapes or effects. The textual dump is private and can change between
+compiler versions.
+
+There are two ways to consume a checked program.
+
+- `emit-mlir` sends the operations to native lowering. For `x % y` the
+  backend checks the divisor and quotient, computes the floor quotient,
+  then forms `x - y * quotient` with wrapping intermediates.
+- `emit-hir` writes the checked operations for the [reference
+  interpreter](../../bootstrap/interpreter.zop). It evaluates the
+  program before any MLIR transformation. The interpreter computes
+  quotients by doubling and subtracting negative magnitudes, so it can
+  represent the signed minimum and never executes the division or
+  remainder operator it checks.
+
+The instruction stream can expose a native lowering error. Both consumers
+still share source analysis. Keep independent examples with known answers
+and the wider-integer identity checks in [the integration
+suite](../../tests/bootstrap_tests.rs).
+
 ## Self-hosted frontend
 
 The [Zop frontend](self-hosting.md#native-boundary) writes MLIR to a separate
@@ -208,7 +242,7 @@ flowchart TD
     bufferize --> control["Lower structured control flow"]
     control --> ready["func + arith + cf + memref + supported vector"]
     ready --> clif["CLIF"]
-    ready --> oracle["Reference interpreter"]
+    hir --> oracle["Reference interpreter"]
 ```
 
 The CLIF-ready contract is deliberately narrow. The implemented slice permits
@@ -247,7 +281,7 @@ remain a `func.call` or `func.call_indirect` immediately followed by
 `func.return`.
 
 The verifier will reject any intervening operation or changed result. The
-reference interpreter will execute the same form with a trampoline.
+reference interpreter will execute source-level tail calls with a trampoline.
 
 ## Verification
 
@@ -290,11 +324,8 @@ package-provided transformation plugin.
 
 ## Reference semantics
 
-A planned small interpreter will execute the CLIF-ready pseudo-dialect without
-Cranelift.
-Differential tests run the same module through the interpreter, JIT, and AOT
-paths and compare values, output, and failure classes.
-
-The interpreter names invalid memory behavior such as null access,
-out-of-bounds access, uninitialized reads, incompatible layouts, and
-use-after-free. It is a semantic oracle, not a user-facing fallback.
+The [scalar interpreter](testing.md#semantic-oracle) checks the meaning of
+Zop operations before native lowering. A separate low-level checker may
+help diagnose translation bugs, but it cannot catch a mistake already
+present in the MLIR handed to both consumers. Memory, tensor and effect
+semantics remain outside this first interpreter.
