@@ -29,10 +29,15 @@ are not implemented yet.
 
 ## Native differential tests
 
-Run `cargo test --locked --test scalar_differential` with `clang` and
-`clang++` on the path. Rust evaluates each case and checks the JIT result.
-C17 and C++20 callers each link the emitted object, evaluate the expression
-themselves, and compare both answers with Rust.
+For a quick check, run `cargo test --locked --test scalar_differential invariant_generated`.
+Hegel generates 100 expressions by default and checks the JIT against Rust.
+Set `HEGEL_TEST_CASES` for a longer run. On failure, Hegel shrinks the
+expression and prints a replay attribute. Keep the smallest failing Zop
+program as a regression test.
+
+Omit the filter to run the fixed corpus too. It requires `clang` and
+`clang++` on the path. C17 and C++20 callers each link the emitted object,
+evaluate the expression themselves, and compare both answers with Rust.
 
 The corpus covers every pair of signed bytes, plus 16-bit endpoints and
 separate full-width call cases. Each intermediate must fit in `i64`. Remainder

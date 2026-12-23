@@ -1,9 +1,10 @@
 // Copyright (c) 2024 Windsor Nguyen.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Native scalar conformance on the defined intersection of Zop, Rust, C and C++.
+//! Hegel checks generated scalar expressions against Rust in the just-in-time (JIT)
+//! compiler. The fixed corpus also checks C and C++ across the native boundary.
 //!
-//! 1. Compile the same Zop module just in time (JIT) and ahead of time (AOT).
+//! 1. Compile the same Zop module with the JIT and ahead of time (AOT).
 //! 2. Check the JIT against Rust and stream the inputs and Rust answers to disk.
 //! 3. Link the AOT object twice. Each caller checks its own arithmetic and the
 //!    Zop result against every Rust answer.
@@ -16,6 +17,10 @@ use std::{
     process::{self, Command},
 };
 
+use hegel::{
+    TestCase,
+    generators::{self as gs, Generator},
+};
 use zop::{
     backend::{compile_jit, compile_object},
     frontend::analyze,
@@ -23,6 +28,32 @@ use zop::{
 
 /// Rust implementation of one operator in the generated expressions.
 type Binary = fn(i64, i64) -> i64;
+
+const OPERATORS: [(&str, Binary); 3] =
+    [("+", |x, y| x + y), ("-", |x, y| x - y), ("*", |x, y| x * y)];
+
+#[hegel::test]
+fn invariant_generated_expressions_match_rust(tc: TestCase) {
+    let x = i64::from(tc.draw(gs::integers::<i8>()));
+    let y = i64::from(tc.draw(gs::integers::<i8>()));
+    let leaf = hegel::one_of!(
+        gs::sampled_from(vec![(String::from("x"), x), (String::from("y"), y)]),
+        gs::integers::<i8>().map(|n| (n.to_string(), i64::from(n))),
+    );
+    // Carry the Rust value alongside the source so shrinking preserves the expected result.
+    let expressions = gs::recursive(leaf, |sub| {
+        hegel::tuples!(sub.clone(), gs::sampled_from(&OPERATORS), sub).map(
+            |((left, a), (op, apply), (right, b))| (format!("({left} {op} {right})"), apply(a, b)),
+        )
+    });
+    // Eight signed-byte leaves bound every intermediate magnitude by 128^8.
+    let (body, expected) = tc.draw(expressions.max_leaves(8));
+    let source = format!("fn evaluate x: i64, y: i64 -> i64\n    {body}\n");
+    let hir = analyze(&source).unwrap();
+    let jit = compile_jit(&hir).unwrap();
+    let actual = jit.invoke_i64("evaluate", &[x, y]).unwrap();
+    assert_eq!(actual, expected, "{body} at x={x}, y={y}");
+}
 
 /// All four languages evaluate the same mathematical function of two signed integers.
 struct Case {
@@ -64,11 +95,9 @@ fn invariant_native_expressions_agree_with_rust_c_and_cpp() {
         Case::new("x * 281474976710656", |x, _| x << 48),
         Case::new("x * 281474976710656 + 281474976710655", |x, _| (x << 48) | ((1_i64 << 48) - 1)),
     ];
-    let operators: [(&str, Binary); 3] =
-        [("+", |x, y| x + y), ("-", |x, y| x - y), ("*", |x, y| x * y)];
-    for (a, f) in operators {
-        for (b, g) in operators {
-            for (c, h) in operators {
+    for (a, f) in OPERATORS {
+        for (b, g) in OPERATORS {
+            for (c, h) in OPERATORS {
                 cases.push(Case::new(format!("(x {a} y) {b} (y {c} x)"), move |x, y| {
                     g(f(x, y), h(y, x))
                 }));
