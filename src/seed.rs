@@ -10,7 +10,8 @@
 use std::collections::HashSet;
 
 use zop::syntax::{
-    self, BinaryOperator as B, Block, Expression, ExpressionKind as E, Function, UnaryOperator,
+    self, BinaryOperator as B, Block, Expression, ExpressionKind as E, Function, TypeBody,
+    TypeDecl, UnaryOperator,
 };
 
 /// Emit the embedded compiler, with declarations before mutually recursive definitions.
@@ -18,6 +19,9 @@ pub(super) fn emit() -> Result<String, String> {
     let module = syntax::parse(include_str!("../bootstrap/compiler.zop"))
         .map_err(super::format_diagnostics)?;
     let mut out = String::from("#include \"zop.h\"\n");
+    for ty in &module.types {
+        declaration(&mut out, ty);
+    }
     for function in &module.functions {
         out.push_str(&signature(function)?);
         out.push_str(";\n");
@@ -28,6 +32,41 @@ pub(super) fn emit() -> Result<String, String> {
         block(&mut out, &function.body, locals)?;
     }
     Ok(out)
+}
+
+// The seed translates trusted declarations only. User types and member
+// access are checked by the compiler written in Zop.
+fn declaration(out: &mut String, ty: &TypeDecl) {
+    let name = &ty.name;
+    match &ty.body {
+        TypeBody::Cases(cases) => {
+            let tags = cases.iter().map(|case| format!("tag_{name}_{case}")).collect::<Vec<_>>();
+            out.push_str(&format!("typedef enum {{ {} }} t_{name};\n", tags.join(", ")));
+        }
+        TypeBody::Record(fields) => {
+            let values = fields.iter().map(|(field, _)| format!("v_{field}")).collect::<Vec<_>>();
+            let fields = fields
+                .iter()
+                .map(|(field, ty)| format!("{} v_{field}", c_type(ty)))
+                .collect::<Vec<_>>();
+            out.push_str(&format!("typedef struct {{ {}; }} t_{name};\n", fields.join("; ")));
+            out.push_str(&format!(
+                "t_{name} z_{name}({}) {{ return (t_{name}){{ {} }}; }}\n",
+                fields.join(", "),
+                values.join(", ")
+            ));
+        }
+        TypeBody::Distinct => {
+            out.push_str(&format!("typedef struct {{ z_i64 v_value; }} t_{name};\nt_{name} z_{name}(z_i64 n) {{ return (t_{name}){{n}}; }}\n"));
+        }
+    }
+}
+
+fn c_type(name: &str) -> String {
+    match name {
+        "i64" | "bool" | "str" | "Map" | "Cell" => format!("z_{name}"),
+        _ => format!("t_{name}"),
+    }
 }
 
 fn signature(function: &Function) -> Result<String, String> {
@@ -45,22 +84,16 @@ fn signature(function: &Function) -> Result<String, String> {
     if params.is_empty() {
         params.push("void".into());
     }
-    let result = function.return_type.as_ref().map(type_name).transpose()?.unwrap_or("void");
+    let result =
+        function.return_type.as_ref().map(type_name).transpose()?.unwrap_or_else(|| "void".into());
     Ok(format!("{result} z_{}({})", function.name, params.join(", ")))
 }
 
-fn type_name(ty: &syntax::TypeExpression) -> Result<&str, String> {
-    if ty.dimensions.is_empty() {
-        match ty.name.as_str() {
-            "i64" => return Ok("z_i64"),
-            "str" => return Ok("z_str"),
-            "bool" => return Ok("z_bool"),
-            "Cell" => return Ok("z_Cell"),
-            "Map" => return Ok("z_Map"),
-            _ => {}
-        }
+fn type_name(ty: &syntax::TypeExpression) -> Result<String, String> {
+    if !ty.dimensions.is_empty() {
+        return Err(format!("unsupported seed type {}", ty.name));
     }
-    Err(format!("unsupported seed type {}", ty.name))
+    Ok(c_type(&ty.name))
 }
 
 fn block(out: &mut String, body: &Block, mut locals: HashSet<String>) -> Result<(), String> {
@@ -106,6 +139,14 @@ fn expr(node: &Expression) -> Result<String, String> {
         E::Bool(b) => Ok(b.to_string()),
         E::Name(name) => Ok(format!("v_{name}")),
         E::String(s) if s.is_ascii() => Ok(format!("Z_LIT(\"{}\")", s.escape_default())),
+        E::Member { object, name } => {
+            if let E::Name(ty) = &object.kind
+                && ty.starts_with(char::is_uppercase)
+            {
+                return Ok(format!("tag_{ty}_{name}"));
+            }
+            Ok(format!("({}).v_{name}", expr(object)?))
+        }
         E::Unary { operator, operand } => {
             let op = match operator {
                 UnaryOperator::Negative => "-",

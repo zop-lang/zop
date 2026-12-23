@@ -47,6 +47,28 @@ static void *allocate(size_t size) {
     return p;
 }
 
+// Opaque, fixed-size products. Constructors initialize in declaration order.
+// Only generated code sees these operations, never the source namespace.
+typedef struct { size_t count, initialized; z_i64 words[]; } record;
+
+record *zop_record(z_i64 count) {
+    if (count <= 0 || (size_t)count > (SIZE_MAX - sizeof(record)) / sizeof(z_i64))
+        die("invalid record size");
+    record *r = allocate(sizeof(record) + (size_t)count * sizeof(z_i64));
+    r->count = count;
+    return r;
+}
+
+void zop_init(record *r, z_i64 i, z_i64 value) {
+    if ((size_t)i != r->initialized || (size_t)i >= r->count) die("invalid initialization");
+    r->words[r->initialized++] = value;
+}
+
+z_i64 zop_field(record *r, z_i64 i) {
+    if (r->initialized != r->count || (size_t)i >= r->count) die("invalid field");
+    return r->words[i];
+}
+
 static z_str text(const char *data, size_t len) {
     struct text *s = allocate(sizeof(*s));
     *s = (struct text){data, len};

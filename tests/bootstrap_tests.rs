@@ -42,6 +42,9 @@ fn invariant_self_hosting_reaches_a_fixed_point_and_runs_new_programs() {
     fs::write(&path, format!("{example}\nfn main -> i64\n    write(number(answer()))\n    0\n"))
         .unwrap();
     assert_eq!(run(Command::new(&zop).arg("run").arg(path)).stdout, native.to_string().as_bytes());
+    let records = run(Command::new(&zop).args(["run", "examples/records.zop"]));
+    assert_eq!(records.stdout, b"ok 7");
+    check_types(&zop, &dir);
     check_execution(&zop, &dir);
     check_division(&zop, &dir);
     check_rejections(&zop, &dir);
@@ -180,5 +183,29 @@ fn check_rejections(zop: &Path, dir: &Path) {
         assert!(output.stdout.is_empty(), "published partial code for {diagnostic}");
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(error.contains(diagnostic) && error.contains("at byte"), "{error}");
+    }
+}
+
+fn check_types(zop: &Path, dir: &Path) {
+    let path = dir.join("types.zop");
+    for (body, diagnostic) in [
+        ("a = A(3)\n    b = B(3)\n    a = b", "expected A"),
+        ("x = Point(true)", "expected i64"),
+        ("x = Point(1).invalid", "unknown field"),
+        ("x = Kind.Missing", "unknown case"),
+        ("x = Kind.A == Other.A", "expected Kind"),
+        ("x = Kind.A + 2", "expected i64"),
+        ("x = A(4) + 1", "expected i64"),
+        ("x = Point(1) == Point(1)", "expected i64"),
+    ] {
+        let source = format!(
+            "type A distinct i64\ntype B distinct i64\ntype Point\n    x: i64\ntype Kind\n    case A\ntype Other\n    case A\nfn main -> i64\n    {body}\n    return 0\n"
+        );
+        fs::write(&path, source).unwrap();
+        let output = Command::new(zop).arg("emit-mlir").arg(&path).output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{body}: {error}");
+        assert!(error.contains(diagnostic), "{body}: {error}");
+        assert!(output.stdout.is_empty());
     }
 }

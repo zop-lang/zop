@@ -15,7 +15,7 @@ use crate::{
 
 use super::{
     Block, Dimension, FailureType, Function, FunctionKind, Module, Parameter, ParameterMode,
-    TypeExpression,
+    TypeBody, TypeDecl, TypeExpression,
 };
 
 /// Parse one complete Zop source file.
@@ -50,12 +50,19 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     }
 
     fn parse_module(mut self) -> Result<Module, Diagnostics> {
+        let mut types = Vec::new();
         let mut functions = Vec::new();
         while !self.at(TokenKind::Eof) {
             if self.eat(TokenKind::Newline).is_some() {
                 continue;
             }
 
+            if self.current().text(self.source) == "type" {
+                if let Some(ty) = self.parse_type_declaration() {
+                    types.push(ty);
+                }
+                continue;
+            }
             if self.at(TokenKind::Fn) || self.at(TokenKind::Kn) {
                 if let Some(function) = self.parse_function() {
                     functions.push(function);
@@ -67,8 +74,46 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.skip_line();
         }
 
-        let module = Module { functions, span: Span::new(0, self.source.len()) };
+        let module = Module { types, functions, span: Span::new(0, self.source.len()) };
         if self.errors.is_empty() { Ok(module) } else { Err(self.errors) }
+    }
+
+    fn parse_type_declaration(&mut self) -> Option<TypeDecl> {
+        let start = self.bump().span.start;
+        let name = self.expect_identifier("P0016", "expected type name")?;
+        if self.current().text(self.source) == "distinct" {
+            self.bump();
+            let base = self.expect_identifier("P0016", "expected distinct base")?;
+            if base != "i64" {
+                self.error_current("P0016", "seed requires an i64 distinct base");
+            }
+            let end = self.expect(TokenKind::Newline, "P0016", "expected newline")?.span.end;
+            return Some(TypeDecl { name, body: TypeBody::Distinct, span: Span::new(start, end) });
+        }
+        self.expect(TokenKind::Newline, "P0016", "expected a type body")?;
+        self.expect(TokenKind::Indent, "P0016", "expected indented type members")?;
+        let mut cases = Vec::new();
+        let mut fields = Vec::new();
+        while !self.at(TokenKind::Dedent) && !self.at(TokenKind::Eof) {
+            let field = self.expect_identifier("P0016", "expected member name")?;
+            if field == "case" {
+                cases.push(self.expect_identifier("P0016", "expected case name")?);
+            } else {
+                self.expect(TokenKind::Colon, "P0016", "expected field type")?;
+                fields.push((field, self.expect_identifier("P0016", "expected field type")?));
+            }
+            self.expect(TokenKind::Newline, "P0016", "expected newline")?;
+        }
+        let end = self.expect(TokenKind::Dedent, "P0016", "expected end of type")?.span.end;
+        let body = match (fields.is_empty(), cases.is_empty()) {
+            (true, false) => TypeBody::Cases(cases),
+            (false, true) => TypeBody::Record(fields),
+            _ => {
+                self.error_current("P0016", "expected either fields or cases");
+                return None;
+            }
+        };
+        Some(TypeDecl { name, body, span: Span::new(start, end) })
     }
 
     fn parse_function(&mut self) -> Option<Function> {

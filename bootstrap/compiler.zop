@@ -94,6 +94,8 @@ fn end_line(s: str, p: Cell)
     next_line(s, p)
 
 fn reserved(name: str) -> bool
+    if same(name, "type") or same(name, "case") or same(name, "distinct")
+        return true
     if same(name, "fn") or same(name, "kn") or same(name, "mut") or same(name, "give")
         return true
     if same(name, "if") or same(name, "else") or same(name, "while") or same(name, "return")
@@ -111,26 +113,30 @@ fn identifier(s: str, p: Cell) -> str
         error("expected identifier", get(p))
     return take(s, p)
 
-# Signatures store the result first, then one byte per parameter.
-fn result_type(sig: str) -> str
-    if same(slice(sig, 0, 1), "v")
+# Result and parameter types retain their nominal identities even when
+# two signatures have the same machine-word calling convention.
+fn result_type(t: str) -> str
+    if same(t, "v")
         return "()"
     return "i64"
 
-fn parameter_types(sig: str) -> str
+fn argument(name: str, index: i64) -> str
+    return cat(name, ":", number(index))
+
+fn builtin(env: Map, name: str, sig: str)
+    result = slice(sig, 0, 1)
+    put(env, name, result)
     args = ""
     i = 1
     while i < size(sig)
+        put(env, argument(name, i), slice(sig, i, i + 1))
         if i > 1
             args = join(args, ", ")
         args = join(args, "i64")
         i = i + 1
-    return cat("(", args, ")")
-
-fn builtin(env: Map, name: str, sig: str)
-    put(env, name, sig)
-    write(cat("  func.func private @", name, parameter_types(sig)))
-    write(cat(" -> ", result_type(sig), "\n"))
+    write(cat("  func.func private @", name, "("))
+    write(cat(args, ") -> ", result_type(result)))
+    write("\n")
 
 fn builtins -> Map
     env = table()
@@ -152,7 +158,7 @@ fn builtins -> Map
     builtin(env, "z_lookup", "sms")
     return env
 
-fn kind(s: str, p: Cell) -> str
+fn kind(s: str, p: Cell, env: Map) -> str
     start = get(p)
     name = take(s, p)
     if same(name, "i64")
@@ -165,6 +171,8 @@ fn kind(s: str, p: Cell) -> str
         return "c"
     if same(name, "Map")
         return "m"
+    if size(lookup(env, join("type:", name))) > 0
+        return join("@", name)
     error("unknown type", start)
     return ""
 
@@ -179,6 +187,8 @@ fn typename(t: str) -> str
         return "Cell"
     if same(t, "m")
         return "Map"
+    if at(t, 0) == 64
+        return slice(t, 1, size(t))
     error("invalid type", 0)
     return ""
 
@@ -272,26 +282,126 @@ fn precedence(op: str) -> i64
 
 fn call(s: str, p: Cell, env: Map, start: i64, depth: i64) -> str
     name = join("z_", slice(s, start, token_end(s, start)))
-    sig = lookup(env, name)
-    if size(sig) == 0
+    result = lookup(env, name)
+    if size(result) == 0
         error("unknown name", start)
     parens = accept(s, p, "(")
-    if not parens and size(sig) == 1
-        error("expected () after function name", start)
     code = cat("func.call @", name, "(")
+    params = ""
     i = 1
-    while i < size(sig)
+    wanted = lookup(env, argument(name, i))
+    if not parens and size(wanted) == 0
+        error("expected () after function name", start)
+    while size(wanted) > 0
         if i > 1
             expect(s, p, ",")
             code = join(code, ", ")
+            params = join(params, ", ")
         arg = expression(s, p, env, 1, depth + 1)
-        require(lookup(env, arg), slice(sig, i, i + 1), start)
+        require(lookup(env, arg), wanted, start)
         code = join(code, arg)
+        params = join(params, "i64")
         i = i + 1
+        wanted = lookup(env, argument(name, i))
     if parens
         expect(s, p, ")")
-    code = cat(code, ") : ", parameter_types(sig))
-    return temporary(env, start, slice(sig, 0, 1), cat(code, " -> ", result_type(sig)))
+    code = cat(code, ") : (", params)
+    return temporary(env, start, result, cat(code, ") -> ", result_type(result)))
+
+# The bootstrap stores immutable products in the process arena. Only
+# generated constructors can populate fields. Field indices are static.
+fn constructor(name: str, count: i64)
+    params = ""
+    i = 0
+    while i < count
+        if i > 0
+            params = join(params, ", ")
+        params = join(params, cat("%a", number(i), ": i64"))
+        i = i + 1
+    write(cat("  func.func @", name, "("))
+    write(join(params, ") -> i64 {\n"))
+    define("%n", cat("arith.constant ", number(count), " : i64"))
+    define("%r", "func.call @zop_record(%n) : (i64) -> i64")
+    i = 0
+    while i < count
+        index = number(i)
+        define(join("%i", index), cat("arith.constant ", index, " : i64"))
+        args = cat(index, ", %a", index)
+        emit(cat("func.call @zop_init(%r, %i", args, ") : (i64, i64, i64) -> ()"))
+        i = i + 1
+    emit("func.return %r : i64")
+    write("  }\n")
+
+fn declaration(s: str, p: Cell, env: Map, declare: bool)
+    start = get(p)
+    name = identifier(s, p)
+    key = join("type:", name)
+    symbol = join("z_", name)
+    tag = join("@", name)
+    if declare and (size(lookup(env, key)) > 0 or size(lookup(env, symbol)) > 0 or same(name, "literal"))
+        error("duplicate type or constructor", start)
+    if accept(s, p, "distinct")
+        expect(s, p, "i64")
+        end_line(s, p)
+        if declare
+            put(env, key, "distinct")
+            put(env, symbol, tag)
+            put(env, argument(symbol, 1), "i")
+            put(env, join(tag, ".value"), "i")
+        else
+            write(cat("  func.func @", symbol, "(%x: i64) -> i64 { func.return %x : i64 }\n"))
+        return
+    end_line(s, p)
+    depth = indent(s, p)
+    if depth <= 0
+        error("expected type members", start)
+    cases = same(peek(s, p), "case")
+    i = 0
+    while indent(s, p) > 0
+        if indent(s, p) != depth or accept(s, p, "case") != cases
+            error("expected either fields or cases", get(p))
+        member = cat(tag, ".", identifier(s, p))
+        if declare and size(lookup(env, member)) > 0
+            error("duplicate member", get(p))
+        if cases
+            if declare
+                put(env, member, number(i))
+        else
+            expect(s, p, ":")
+            t = kind(s, p, env)
+            if declare
+                put(env, member, t)
+                put(env, join(member, ":index"), number(i))
+                put(env, argument(symbol, i + 1), t)
+        i = i + 1
+        end_line(s, p)
+    if declare
+        if cases
+            put(env, key, "cases")
+        else
+            put(env, key, "record")
+            put(env, symbol, tag)
+    else
+        if not cases
+            constructor(symbol, i)
+
+fn primary(s: str, p: Cell, env: Map, depth: i64) -> str
+    value = atom(s, p, env, depth)
+    while accept(s, p, ".")
+        pos = get(p)
+        t = lookup(env, value)
+        member = cat(t, ".", identifier(s, p))
+        field = lookup(env, member)
+        if size(field) == 0 or same(lookup(env, join("type:", typename(t))), "cases")
+            error("unknown field", pos)
+        if same(lookup(env, join("type:", typename(t))), "distinct")
+            value = temporary(env, pos, field, cat("arith.addi ", value, ", %zero : i64"))
+        else
+            index = join("%index", number(pos))
+            define(index, cat("arith.constant ", lookup(env, join(member, ":index")), " : i64"))
+            args = cat(value, ", ", index)
+            value = temporary(env, pos, field, cat("func.call @zop_field(", args, ") : (i64, i64) -> i64"))
+    return value
 
 fn decimal(token: str, start: i64) -> str
     i = 0
@@ -309,7 +419,7 @@ fn decimal(token: str, start: i64) -> str
             error("integer out of range", start)
     return cat("arith.constant ", digits, " : i64")
 
-fn primary(s: str, p: Cell, env: Map, depth: i64) -> str
+fn atom(s: str, p: Cell, env: Map, depth: i64) -> str
     start = get(p)
     if depth >= 128
         error("expression nesting limit", start)
@@ -340,6 +450,13 @@ fn primary(s: str, p: Cell, env: Map, depth: i64) -> str
         return temporary(env, start, "i", cat("arith.subi %zero, ", operand, " {zop.checked} : i64"))
     if not letter(c) or reserved(token)
         error("expected expression", start)
+    if same(lookup(env, join("type:", token)), "cases")
+        expect(s, p, ".")
+        tag = join("@", token)
+        which = lookup(env, cat(tag, ".", identifier(s, p)))
+        if size(which) == 0
+            error("unknown case", start)
+        return temporary(env, start, tag, cat("arith.constant ", which, " : i64"))
     local = join("v_", token)
     if same(peek(s, p), "(") or size(lookup(env, local)) == 0
         return call(s, p, env, start, depth)
@@ -426,8 +543,10 @@ fn expression(s: str, p: Cell, env: Map, minimum: i64, depth: i64) -> str
         else
             right = expression(s, p, env, power + 1, depth + 1)
             operand = "i"
-            if (same(op, "==") or same(op, "!=")) and same(lookup(env, left), "b")
-                operand = "b"
+            if same(op, "==") or same(op, "!=")
+                t = lookup(env, left)
+                if same(t, "b") or (at(t, 0) == 64 and not same(lookup(env, join("type:", typename(t))), "record"))
+                    operand = t
             require(lookup(env, left), operand, pos)
             require(lookup(env, right), operand, pos)
             if power == 3
@@ -542,7 +661,7 @@ fn function(s: str, p: Cell, globals: Map, declare: bool)
     parens = accept(s, p, "(")
     params = ""
     init = ""
-    types = ""
+    count = 0
     while letter(at(s, get(p)))
         id = number(get(p))
         arg = join("%a", id)
@@ -550,14 +669,16 @@ fn function(s: str, p: Cell, globals: Map, declare: bool)
         if size(lookup(env, param)) > 0
             error("duplicate parameter", get(p))
         expect(s, p, ":")
-        t = kind(s, p)
+        t = kind(s, p, env)
         slot = join("%slot", id)
         put(env, param, slot)
         put(env, slot, t)
         init = cat(init, join("    ", slot), " = memref.alloca() : memref<i64>\n")
         init = join(init, cat("    memref.store ", arg, ", "))
         init = cat(init, slot, "[] : memref<i64>\n")
-        types = join(types, t)
+        count = count + 1
+        if declare
+            put(globals, argument(name, count), t)
         if size(params) > 0
             params = join(params, ", ")
         params = cat(params, arg, ": i64")
@@ -568,13 +689,12 @@ fn function(s: str, p: Cell, globals: Map, declare: bool)
         expect(s, p, ")")
     result = "v"
     if accept(s, p, "->")
-        result = kind(s, p)
+        result = kind(s, p, env)
     end_line(s, p)
-    sig = join(result, types)
     if declare
         if size(lookup(globals, name)) > 0
             error("duplicate function", pos)
-        put(globals, name, sig)
+        put(globals, name, result)
         while indent(s, p) > 0
             while get(p) < size(s) and at(s, get(p)) != 10
                 start = get(p)
@@ -585,7 +705,7 @@ fn function(s: str, p: Cell, globals: Map, declare: bool)
     else
         put(env, "result", result)
         write(cat("  func.func @", name, "("))
-        write(cat(params, ") -> ", result_type(sig)))
+        write(cat(params, ") -> ", result_type(result)))
         write(" {\n")
         emit("%zero = arith.constant 0 : i64")
         emit("%one = arith.constant 1 : i64")
@@ -605,15 +725,21 @@ fn program(s: str, globals: Map, declare: bool)
     while get(p) < size(s)
         if indent(s, p) != 0
             error("unexpected indentation", get(p))
-        function(s, p, globals, declare)
+        if accept(s, p, "type")
+            declaration(s, p, globals, declare)
+        else
+            function(s, p, globals, declare)
 
 fn main -> i64
     s = input()
     write("module {\n")
     write("  func.func private @z_literal(i64) -> i64\n")
+    write("  func.func private @zop_record(i64) -> i64\n")
+    write("  func.func private @zop_init(i64, i64, i64) -> ()\n")
+    write("  func.func private @zop_field(i64, i64) -> i64\n")
     globals = builtins()
     program(s, globals, true)
-    if not same(lookup(globals, "z_main"), "i")
+    if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 1))) > 0
         error("expected fn main -> i64", 0)
     program(s, globals, false)
     write("}\n")

@@ -10,11 +10,42 @@ use crate::source::Span;
 /// One parsed source file before semantic identities are assigned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
+    /// Nominal declarations needed to seed the Zop frontend.
+    pub types: Vec<TypeDecl>,
+
     /// Function and kernel declarations in source order.
     pub functions: Vec<Function>,
 
     /// Byte range covering the complete source file.
     pub span: Span,
+}
+
+/// A named product, an enumeration of nullary cases, or a distinct word.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypeDecl {
+    /// Name introduced in the module type namespace.
+    pub name: String,
+    /// Member order fixes constructor positions and enumeration discriminants.
+    pub body: TypeBody,
+    /// Complete declaration range for unsupported-target diagnostics.
+    pub span: Span,
+}
+
+/// Disjoint declaration shapes accepted by the trusted seed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TypeBody {
+    /// An immutable record with fields in constructor order.
+    Record(
+        /// Each pair is the field name followed by its declared type.
+        Vec<(String, String)>,
+    ),
+    /// An enumeration without case payloads.
+    Cases(
+        /// Each case's index is its discriminant.
+        Vec<String>,
+    ),
+    /// An explicit conversion to or from a nominal i64.
+    Distinct,
 }
 
 /// Function or kernel declaration with spelling-level types and body syntax.

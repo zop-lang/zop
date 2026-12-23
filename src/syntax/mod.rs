@@ -11,7 +11,7 @@ mod parser;
 
 pub use ast::{
     Argument, BinaryOperator, Block, CatchArm, Dimension, Expression, ExpressionKind, FailureType,
-    Function, FunctionKind, Module, Parameter, ParameterMode, Pattern, TypeExpression,
-    UnaryOperator,
+    Function, FunctionKind, Module, Parameter, ParameterMode, Pattern, TypeBody, TypeDecl,
+    TypeExpression, UnaryOperator,
 };
 pub use parser::parse;
