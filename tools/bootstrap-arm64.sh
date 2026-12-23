@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (c) 2024 Windsor Nguyen.
+# Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
 # Each generation compiles the runtime first. Linking all tools with that

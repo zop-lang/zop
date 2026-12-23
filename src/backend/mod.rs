@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Windsor Nguyen.
+// Copyright (c) 2024-2026 Windsor Nguyen.
 // SPDX-License-Identifier: Apache-2.0
 
 //! Verified Multi-Level Intermediate Representation (MLIR) and native-code backends.
