@@ -13,7 +13,7 @@ provides Rust access to MLIR.
 
 The experimental frontend sends textual MLIR to `zop-codegen`. It verifies
 the module and uses the same Cranelift translator as the Rust compiler.
-The [native boundary](self-hosting.md#native-boundary) describes the
+The [native boundary](self-hosting.md#mlir-boundary) describes the
 additional control flow, runtime symbols and checked arithmetic.
 
 ## Implemented bootstrap

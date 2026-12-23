@@ -438,6 +438,17 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
 # The bootstrap stores immutable products in the process arena. Only
 # generated constructors can populate fields. Field indices are static.
 fn constructor name: str, count: i64
+    if hir()
+        args = ""
+        i = 0
+        while i < count
+            args = cat args, " %a", number(i)
+            i = i + 1
+        signature = cat name, " @", slice(name, 2, size(name))
+        event cat("Function ", signature, args)
+        event join("Record %r", args)
+        finish "%r"
+        return
     params = ""
     i = 0
     while i < count
@@ -476,6 +487,10 @@ fn declaration s: str, p: Cell, env: Map, declare: bool
             put env, argument(symbol, 1), "i"
             put env, join(tag, ".value"), "i"
         else
+            if hir()
+                event cat("Function ", symbol, cat(" ", tag, " %x"))
+                finish "%x"
+                return
             mlir cat("  func.func @", symbol, "(%x: i64) -> i64 { func.return %x : i64 }\n")
         return
     end_line s, p
@@ -521,13 +536,24 @@ fn primary s: str, p: Cell, env: Map, depth: i64 -> Value
         field = lookup env, member
         if size(field) == 0 or same(lookup(env, join("type:", typename(t))), "cases")
             error "unknown field", pos
-        if same lookup(env, join("type:", typename(t))), "distinct"
-            value = temporary pos, field, cat("arith.addi ", register(value), ", %zero : i64")
+        wrapper = same lookup(env, join("type:", typename(t))), "distinct"
+        index = lookup env, join(member, ":index")
+        if hir()
+            source = register value
+            value = Value ValueId(pos), field
+            operands = cat register(value), " ", cat(field, " ", source)
+            if wrapper
+                event join("Read ", operands)
+            else
+                event cat("Field ", operands, join(" ", index))
         else
-            index = join "%index", number(pos)
-            define index, cat("arith.constant ", lookup(env, join(member, ":index")), " : i64")
-            args = cat register(value), ", ", index
-            value = temporary pos, field, cat("func.call @zop_field(", args, ") : (i64, i64) -> i64")
+            if wrapper
+                value = temporary pos, field, cat("arith.addi ", register(value), ", %zero : i64")
+            else
+                slot = join "%index", number(pos)
+                define slot, cat("arith.constant ", index, " : i64")
+                args = cat register(value), ", ", slot
+                value = temporary pos, field, cat("func.call @zop_field(", args, ") : (i64, i64) -> i64")
     return value
 
 fn decimal token: str, start: i64 -> str
@@ -595,7 +621,7 @@ fn atom s: str, p: Cell, env: Map, depth: i64 -> Value
         which = lookup env, cat(tag, ".", identifier(s, p))
         if size(which) == 0
             error "unknown case", start
-        return temporary start, tag, cat("arith.constant ", which, " : i64")
+        return constant start, tag, which
     local = join "v_", token
     if same(peek(s, p), "(") or size(lookup(env, local)) == 0
         return call s, p, env, start, depth
@@ -901,8 +927,6 @@ fn program s: str, globals: Map, declare: bool
         if indent(s, p) != 0
             error "unexpected indentation", get(p)
         if accept s, p, "type"
-            if hir()
-                error "reference execution does not support nominal declarations", get(p)
             declaration s, p, globals, declare
         else
             function s, p, globals, declare

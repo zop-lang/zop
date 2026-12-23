@@ -54,7 +54,7 @@ cmp "$work/2/zopc" "$work/3/zopc"
 
 # The checked stream is interpreted by an ordinary Zop program built with
 # the candidate compiler. A missing interpreter invalidates the install.
-"$work/3/zopc" < "$root/bootstrap/interpreter.zop" > "$work/interpreter.mlir"
+cat "$root/bootstrap/tape.zop" "$root/bootstrap/interpreter.zop" | "$work/3/zopc" > "$work/interpreter.mlir"
 "$work/zop-codegen" < "$work/interpreter.mlir" > "$work/interpreter.o"
 clang "$work/interpreter.o" "$work/runtime.o" -o "$work/zopi"
 

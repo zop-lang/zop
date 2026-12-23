@@ -63,6 +63,10 @@ The build checks that stages 2 and 3 produce identical MLIR, object files and
 executables before installing the compiler. The [bootstrap guide](docs/architecture/self-hosting.md)
 describes the supported subset and the remaining production gates.
 
+On Apple Silicon, the [experimental ARM64 backend](docs/architecture/self-hosting.md#self-hosted-arm64-backend)
+can rebuild the frontend, interpreter and code generator without the Rust
+compiler or the MLIR and Cranelift backend.
+
 ## Architecture
 
 The target compiler uses MLIR for tensor optimization and Cranelift for native

@@ -7,66 +7,7 @@ type Program
     code: str
     labels: Map
     budget: Cell
-
-fn end s: str, p: Cell -> bool
-    if get(p) >= size(s)
-        return true
-    return byte(s, get(p)) == 10
-
-fn word s: str, p: Cell -> str
-    start = get p
-    while not end(s, p) and byte(s, get(p)) != 32
-        set p, get(p) + 1
-    stop = get p
-    if not end(s, p)
-        set p, stop + 1
-    return slice s, start, stop
-
-fn line s: str, p: Cell -> str
-    start = get p
-    while not end(s, p)
-        set p, get(p) + 1
-    return slice s, start, get(p)
-
-fn decimal s: str -> i64
-    if size(s) == 0
-        error "missing integer", 0
-    i = 0
-    negative = byte(s, 0) == 45
-    if negative
-        i = 1
-    n = 0
-    while i < size(s)
-        digit = byte(s, i) - 48
-        if digit < 0 or digit > 9
-            error "invalid integer", i
-        n = n * 10 - digit
-        i = i + 1
-    if negative
-        return n
-    return -n
-
-fn string_value s: str -> str
-    value = ""
-    i = 1
-    while i < size(s) - 1
-        if byte(s, i) == 92
-            i = i + 1
-            c = byte s, i
-            if c == 110
-                value = join value, "\n"
-            else
-                if c == 114
-                    value = join value, "\r"
-                else
-                    if c == 116
-                        value = join value, "\t"
-                    else
-                        value = join value, slice(s, i, i + 1)
-        else
-            value = join value, slice(s, i, i + 1)
-        i = i + 1
-    return value
+    records: Map
 
 fn truth b: bool -> str
     if b
@@ -209,8 +150,21 @@ fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
         else
             put frame, dest, number(-n)
         return
+    if same op, "Record"
+        # The fuel counter decreases on every instruction, even across calls.
+        key = join number(get(program.budget)), ":"
+        index = 0
+        while not end(s, p)
+            put program.records, join(key, number(index)), lookup(frame, word(s, p))
+            index = index + 1
+        put frame, dest, key
+        return
     word s, p
     a = word s, p
+    if same op, "Field"
+        key = join lookup(frame, a), word(s, p)
+        put frame, dest, lookup(program.records, key)
+        return
     if same op, "Const"
         put frame, dest, a
         return
@@ -231,5 +185,5 @@ fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
 
 fn main -> i64
     code = input()
-    program = Program code, index(code), cell(1000000)
+    program = Program code, index(code), cell(1000000), table()
     return decimal execute(program, "z_main", table(), 0)
