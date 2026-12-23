@@ -4,9 +4,9 @@ Zop fixes numeric type, precision, rounding, and failure behavior before
 lowering. A backend may optimize a proven operation, but it cannot choose a
 different numeric representation from runtime values or target convenience.
 
-> The native Rust bootstrap implements `i64` floor division and modulo.
-> It still accepts concrete integer `/`. General checked arithmetic, casts
-> and floating-point profiles remain incomplete.
+> The Rust native path checks signed `i64` addition, subtraction, negation,
+> multiplication, floor division and modulo. Cross-target trap diagnostics,
+> casts and floating-point profiles remain incomplete.
 
 ## Invariants
 

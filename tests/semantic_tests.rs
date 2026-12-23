@@ -280,3 +280,18 @@ fn invariant_floor_operations_reject_invalid_literals_before_lowering() {
     }
     assert!(analyze("fn bad x: i64 -> i64\n    x / / 2\n").is_err());
 }
+
+#[test]
+fn invariant_integer_operands_cannot_silently_wrap_or_truncate() {
+    for body in [
+        "9223372036854775807 + 1 - 1",
+        "-9223372036854775808 - 1",
+        "3037000500 * 3037000500",
+        "-(-9223372036854775808)",
+        "x / 2",
+    ] {
+        let source = format!("fn probe x: i64 -> i64\n    {body}\n");
+        let errors = analyze(&source).expect_err(body);
+        assert!(errors.iter().any(|e| e.span.start == source.find(body).unwrap()), "{errors:?}");
+    }
+}

@@ -6,6 +6,9 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Trap on native Rust `i64` overflow even when the result is discarded.
+  Use `//` to divide integer values.
+
 - Align native Rust `i64` quotient and modulo with Zop floor arithmetic.
   The editor and compiler now share one `//` token.
 

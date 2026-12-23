@@ -29,9 +29,10 @@ It checks the function signature before entering its isolated unsafe call
 boundary.
 
 Both native paths guard integer `//` and `%` against zero and signed
-division overflow before lowering to `arith.floordivsi`. Only the Rust
-bootstrap still accepts integer `/` and emits wrapping addition, subtraction
-and multiplication. These remain outside the target contract.
+division overflow. The Rust frontend also emits explicit `cf.assert`
+guards for `i64` addition, subtraction, negation and multiplication.
+These guards survive removal of an unused result. The self-hosted frontend
+uses the checked operations described in the [native boundary](self-hosting.md#mlir-boundary).
 
 Compilation targets the current host. `zop mlir` prints verified MLIR and
 `zop object` writes a native object. Unsupported MLIR operations and types

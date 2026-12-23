@@ -276,6 +276,11 @@ impl<'checker, 'syntax> FunctionContext<'checker, 'syntax> {
             self.checker.error("S0004", "unary operator has an incompatible operand", span);
         }
         let ty = operand.ty;
+        if let hir::ExpressionKind::Integer(value) = operand.kind
+            && operator == syntax::UnaryOperator::Negative
+        {
+            return self.check_integer(-value, Some(ty), span);
+        }
         Some(hir::Expression::new(
             hir::ExpressionKind::Unary {
                 operator: unary_operator(operator),
@@ -298,6 +303,10 @@ impl<'checker, 'syntax> FunctionContext<'checker, 'syntax> {
             expected.filter(|ty| ty.is_numeric()).filter(|_| arithmetic_result(operator));
         let left_is_literal = is_numeric_literal_expression(left);
         let right_is_literal = is_numeric_literal_expression(right);
+        let expected = expected.or_else(|| {
+            (operator == syntax::BinaryOperator::Divide && left_is_literal && right_is_literal)
+                .then_some(hir::Type::F64)
+        });
         let (left, right) = if let Some(expected) = expected {
             (
                 self.check_expression_as(left, Some(expected))?,
@@ -317,6 +326,22 @@ impl<'checker, 'syntax> FunctionContext<'checker, 'syntax> {
             self.checker.error("S0004", "binary operands have incompatible types", span);
             return None;
         };
+        // A product of two signed 64-bit literals fits in i128. Check the
+        // result at each expression before an outer operation can hide it.
+        if matches!(ty, hir::Type::I64 | hir::Type::I32)
+            && let (hir::ExpressionKind::Integer(a), hir::ExpressionKind::Integer(b)) =
+                (&left.kind, &right.kind)
+        {
+            let folded = match operator {
+                hir::BinaryOperator::Add => Some(a + b),
+                hir::BinaryOperator::Subtract => Some(a - b),
+                hir::BinaryOperator::Multiply => Some(a * b),
+                _ => None,
+            };
+            if let Some(value) = folded {
+                return self.check_integer(value, Some(ty), span);
+            }
+        }
         if matches!(operator, hir::BinaryOperator::FloorDivide | hir::BinaryOperator::FloorModulo)
             && let hir::ExpressionKind::Integer(divisor) = right.kind
         {
@@ -513,6 +538,7 @@ fn binary_type(
         S::Add => hir::BinaryOperator::Add,
         S::Subtract => hir::BinaryOperator::Subtract,
         S::Multiply => hir::BinaryOperator::Multiply,
+        S::Divide if !matches!(left, hir::Type::F32 | hir::Type::F64) => return None,
         S::Divide => hir::BinaryOperator::Divide,
         S::FloorDivide | S::FloorModulo if !matches!(left, hir::Type::I32 | hir::Type::I64) => {
             return None;

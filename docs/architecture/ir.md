@@ -250,7 +250,8 @@ flowchart TD
 
 The CLIF-ready contract is deliberately narrow. The implemented slice permits
 only scalar `i64` values, functions, constants, integer arithmetic, direct
-calls, guards and returns. Integer `/` remains bootstrap scaffolding.
+calls, guards and returns. Checked multiplication compares the high word of the signed
+product against the sign extension of its low word.
 The production boundary requires guards and an explicit quotient mode.
 Other scalar types, control
 flow, memory operations, and fixed-width vectors enter the contract only with

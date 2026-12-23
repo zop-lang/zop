@@ -204,13 +204,35 @@ impl Locals {
         let value = |i| self.value(op, i);
         let result = match kind {
             "arith.constant" => {
-                word(op.result(0).map_err(invalid)?.r#type())?;
+                let ty = op.result(0).map_err(invalid)?.r#type();
                 let n = integer(op, "value")?;
-                b.ins().iconst(types::I64, n)
+                if IntegerType::try_from(ty).map_err(invalid)?.width() == 1 {
+                    b.ins().iconst(types::I8, n & 1)
+                } else {
+                    word(ty)?;
+                    b.ins().iconst(types::I64, n)
+                }
             }
-            "arith.extui" => {
+            "arith.mulsi_extended" => {
                 word(op.result(0).map_err(invalid)?.r#type())?;
-                b.ins().uextend(types::I64, value(0)?)
+                let (x, y) = (value(0)?, value(1)?);
+                let high = b.ins().smulhi(x, y);
+                self.values.insert(op.result(1).map_err(invalid)?.to_raw().ptr, high);
+                b.ins().imul(x, y)
+            }
+            "arith.extui" | "arith.extsi" => {
+                word(op.result(0).map_err(invalid)?.r#type())?;
+                if IntegerType::try_from(op.operand(0).map_err(invalid)?.r#type())
+                    .map_err(invalid)?
+                    .width()
+                    != 1
+                {
+                    return Err(invalid("expected an i1 predicate"));
+                }
+                // Cranelift predicates are bytes containing 0 or 1. MLIR
+                // sign-extends a true i1 to all ones (e.g. x * 1).
+                let bit = b.ins().uextend(types::I64, value(0)?);
+                if kind == "arith.extsi" { b.ins().ineg(bit) } else { bit }
             }
             "llvm.ptrtoint" => {
                 word(op.result(0).map_err(invalid)?.r#type())?;
@@ -330,6 +352,8 @@ fn arithmetic(
         "arith.muli" => b.ins().imul(x, y),
         "arith.divsi" => b.ins().sdiv(x, y),
         "arith.remsi" => b.ins().srem(x, y),
+        "arith.andi" => b.ins().band(x, y),
+        "arith.shrsi" => b.ins().sshr(x, y),
         "arith.ori" => b.ins().bor(x, y),
         "arith.xori" => b.ins().bxor(x, y),
         "arith.cmpi" => b.ins().icmp(predicate(integer(op, "predicate")?)?, x, y),

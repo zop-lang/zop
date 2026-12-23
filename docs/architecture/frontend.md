@@ -47,8 +47,8 @@ structured diagnostics before HIR. Compile-time parameters are not implemented
 in the bootstrap grammar yet.
 The Rust frontend types integer `//` and `%` as floor division and floor
 modulo. It rejects floating operands, literal zero divisors and the signed
-minimum paired with literal `-1`. It still accepts integer `/` and lacks
-general arithmetic traps, compound assignments and fallible numeric members.
+minimum paired with literal `-1`. Concrete integers cannot use `/`.
+Compound assignments and fallible numeric members remain open.
 See the [numeric contract](numerics.md).
 
 ## Stage-0 implementation policy

@@ -85,6 +85,7 @@ fn invariant_native_expressions_agree_with_rust_c_and_cpp() {
         values.clone().flat_map(|x| values.clone().map(move |y| (x, y))).collect::<Vec<_>>();
     let mut cases = vec![
         Case::new("x + y * x", |x, y| x + y * x),
+        Case::new("x * 1", |x, _| x),
         Case::new("x - y - x", |x, y| x - y - x),
         Case::new("-(x + y)", |x, y| -(x + y)),
         Case::new("(x - y) * (x - y)", |x, y| (x - y).pow(2))
@@ -220,4 +221,39 @@ fn invariant_floor_division_and_modulo_agree_for_both_signs() {
 fn floor_modulo(x: i64, y: i64) -> i64 {
     let r = x.rem_euclid(y);
     if r != 0 && y < 0 { r + y } else { r }
+}
+
+// A trap terminates its process. Keep each JIT invocation in a child so
+// the suite distinguishes the expected Cranelift trap from a panic or exit.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn invariant_overflow_survives_optimization_and_discarded_results() {
+    use std::os::unix::process::ExitStatusExt;
+    const SIGILL: i32 = 4;
+    const CASES: &[(&str, i64, i64)] = &[
+        ("x + y", i64::MAX, 1),
+        ("x - y", i64::MIN, 1),
+        ("x * y", i64::MAX, 2),
+        ("-x", i64::MIN, 0),
+        ("x + y - y", i64::MAX, 1),
+        ("x + 1\n    4", i64::MAX, 0),
+        ("x * y\n    4", i64::MIN, -1),
+        ("x // y", 1, 0),
+        ("x % y", i64::MIN, -1),
+    ];
+    if let Ok(index) = std::env::var("ZOP_TRAP_CASE") {
+        let (body, x, y) = CASES[index.parse::<usize>().unwrap()];
+        let hir = analyze(&format!("fn probe x: i64, y: i64 -> i64\n    {body}\n")).unwrap();
+        let jit = compile_jit(&hir).unwrap();
+        let value = jit.invoke_i64("probe", &[x, y]).unwrap();
+        panic!("{body} unexpectedly returned {value}");
+    }
+    for (i, (body, _, _)) in CASES.iter().enumerate() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "invariant_overflow_survives_optimization_and_discarded_results"])
+            .env("ZOP_TRAP_CASE", i.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.signal(), Some(SIGILL), "{body}: {output:?}");
+    }
 }
