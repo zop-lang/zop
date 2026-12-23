@@ -1,0 +1,15 @@
+{
+  "grammars": [
+    {
+      "name": "zop",
+      "scope": "source.zop",
+      "path": ".",
+      "file-types": ["zop"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "Apache-2.0"
+  }
+}

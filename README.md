@@ -67,6 +67,15 @@ On Apple Silicon, the [experimental ARM64 backend](docs/architecture/self-hostin
 can rebuild the frontend, interpreter, code generator and runtime from Zop
 source using two previous Zop executables and the system assembler and linker.
 
+## Edit Zop
+
+Open a `.zop` file in [VS Code](editors/vscode) or [Neovim](editors/neovim).
+Both use [zop-lsp](editors/lsp) for syntax errors, semantic highlighting,
+hover, an outline and go-to-definition within the file. Other editors can
+use the [Tree-sitter grammar](editors/tree-sitter-zop) or start the server
+over stdio. The [web preview](editors/web) uses Geist Mono Highlight for
+editable examples.
+
 ## Architecture
 
 The target compiler uses MLIR for tensor optimization and Cranelift for native

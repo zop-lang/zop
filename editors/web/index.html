@@ -1,0 +1,190 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Windsor Nguyen. SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en" data-palette="dark">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Zop · Syntax lab</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="zop.css">
+<style>
+* { box-sizing:border-box }
+:root {
+  color-scheme:dark;
+  --bg:#121316; --ink:#f3f3f3; --sub:#aaaeb8; --stroke:#303136;
+  --accent:#cefb65; --well:#1b1c20; --line:#686b74;
+}
+:root[data-palette=light] {
+  color-scheme:light;
+  --bg:#fcfcfb; --ink:#17181c; --sub:#595b65; --stroke:#dedee0;
+  --accent:#4c7200; --well:#f2f3f0; --line:#8d909b;
+}
+body { background:var(--bg); color:var(--ink); margin:0 auto; max-width:1056px;
+       padding:0 clamp(16px,5vw,56px); font:14px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif }
+header,nav,footer,.row { display:flex; align-items:center; gap:16px }
+header { padding:32px 0 40px; justify-content:space-between }
+h1 { margin:0; font-size:24px; font-weight:650; letter-spacing:-1px; display:flex; align-items:center; gap:9px }
+h1 span { font-size:18px; font-weight:420; color:var(--sub); letter-spacing:-.55px; margin-left:4px }
+h1 svg { width:32px; height:32px; color:var(--accent) }
+a { color:var(--sub); text-underline-offset:4px }
+button,select { font:inherit; color:var(--ink); border:1px solid var(--stroke); background:var(--well);
+                cursor:pointer; border-radius:6px; padding:7px 11px; min-height:36px }
+button:hover,select:hover { border-color:var(--sub) }
+:focus-visible { outline:2px solid var(--accent); outline-offset:3px }
+nav { border-bottom:1px solid var(--stroke); justify-content:space-between; gap:8px }
+nav .row { gap:0; overflow:auto }
+nav button { border:none; border-radius:0; padding:12px 16px; background:none; color:var(--sub);
+             border-bottom:2px solid transparent; font:14px "SFMono-Regular",Consolas,monospace }
+nav button[aria-pressed=true] { color:var(--ink); border-color:var(--accent) }
+nav button:hover { color:var(--ink) }
+#copy { color:var(--sub); font:inherit; padding:10px 6px }
+.editor { display:flex; margin:24px 0; gap:24px; --leading:clamp(24px,3.1vw,31px); }
+textarea,#lines { line-height:var(--leading); margin:0; padding:0; height:clamp(320px,54vh,496px); border:none; }
+#lines { color:var(--line); text-align:right; min-width:32px; overflow:hidden; user-select:none; font-size:13px }
+textarea { display:block; width:100%; color:var(--ink); caret-color:var(--accent); resize:none;
+           border-radius:2px; background:none; font-size:clamp(14px,1.9vw,19px); }
+textarea:focus-visible { outline-offset:7px; outline:1px solid var(--stroke) }
+footer { border-top:1px solid var(--stroke); padding:16px 0; flex-wrap:wrap; color:var(--sub) }
+label { display:flex; align-items:center; gap:10px }
+input { width:108px; accent-color:var(--accent) }
+#position { margin-left:auto; font-size:13px; font-variant-numeric:tabular-nums }
+aside { color:var(--sub); font-size:13px; padding:16px 0 24px; max-width:70ch }
+#status { color:var(--accent) }
+@media(max-width:680px) {
+  header { padding:16px 0 24px; flex-wrap:wrap; gap:12px }
+  h1 span { font-size:16px }
+  header .row { gap:8px }
+  .editor { gap:12px; margin:18px 0 }
+  #lines { min-width:18px; font-size:11px }
+  nav button { padding:10px 8px; font-size:12px }
+  #copy { font-size:12px }
+  footer { gap:12px }
+  input { width:68px }
+}
+</style>
+<header>
+  <h1><svg viewBox="0 0 32 32" aria-hidden="true" fill="currentColor"><path d="M3 4h26v5L12 23h17v5H3v-5L20 9H3z"/><path d="M3 14h6l-6 5zm26 4h-6l6-5z"/></svg>Zop <span>Syntax lab</span></h1>
+  <div class="row">
+    <select id="theme" aria-label="Color theme">
+      <option>Off</option><option selected>Vercel</option><option>Dracula</option>
+      <option>One Dark</option><option>Monokai</option><option>Tokyo Night</option><option>Mono</option>
+    </select>
+    <button id="palette">Light mode</button>
+  </div>
+</header>
+<main>
+  <nav aria-label="Example files"><div class="row" id="files"></div><button id="copy">Copy</button></nav>
+  <div class="editor">
+    <pre id="lines" aria-hidden="true"></pre>
+    <textarea class="language-zop" id="source" aria-label="Zop source" spellcheck="false" translate="no" wrap="off" autocapitalize="off" autocomplete="off"></textarea>
+  </div>
+  <footer>
+    <label>Syntax weight <input id="depth" type="range" min="0" max="100" value="100"></label>
+    <button id="reset">Reset file</button>
+    <span id="status" role="status"></span>
+    <span id="position"></span>
+  </footer>
+  <aside>Edit the examples to try <a href="https://geist-mono-highlight.vercel.app/">Geist Mono Highlight</a>.
+  The font estimates colors from nearby text. This preview never runs your code.
+  <a href="font/OFL.txt">Font license</a> · <a href="font/LICENSE-gpu-lexer.txt">GPU Lexer license</a></aside>
+</main>
+<script>
+const samples = {
+  "fib.zop": String.raw`# Return the nth Fibonacci number
+fn fib n: i64 -> i64
+    if n < 2
+        n
+    else
+        left = fib n - 1
+        right = fib n - 2
+        left + right
+
+fn main -> i64
+    answer = fib 10
+    write "fib(10) = "
+    write number(answer)
+    0`,
+  "records.zop": String.raw`type Position distinct i64
+
+type Token
+    offset: Position
+    text: str
+
+fn main -> i64
+    start = Position 3
+    token = Token start, "hello"
+    write token.text
+    write " at byte "
+    write number(token.offset.value)
+    0`,
+  "division.zop": String.raw`# Remainders take the sign of the divisor
+fn remainder a: i64, b: i64 -> i64
+    a % b
+
+fn main -> i64
+    x = -7
+    y = 3
+    q = x // y
+    r = remainder x, y
+    write number(q)
+    write " remainder "
+    write number(r)
+    0`
+};
+const $ = id => document.getElementById(id);
+const editor = $("source");
+const root = document.documentElement;
+const buffers = {...samples};
+let current;
+function position() {
+  const text = editor.value.slice(0, editor.selectionStart);
+  $("position").textContent = "Ln " + text.split("\n").length + ", Col " + (text.length - text.lastIndexOf("\n"));
+}
+function update() {
+  buffers[current] = editor.value;
+  const count = editor.value.split("\n").length;
+  $("lines").textContent = Array.from({length:count}, (_,n) => n+1).join("\n");
+  $("lines").scrollTop = editor.scrollTop;
+  $("reset").disabled = editor.value === samples[current];
+  $("status").textContent = "";
+  position();
+}
+function show(name) {
+  current = name;
+  editor.value = buffers[name];
+  editor.setSelectionRange(0,0);
+  editor.scrollTop = editor.scrollLeft = 0;
+  for (const button of $("files").children) button.setAttribute("aria-pressed", button.textContent === name);
+  update();
+}
+for (const name of Object.keys(samples)) {
+  const button = document.createElement("button");
+  button.textContent = name;
+  button.onclick = () => show(name);
+  $("files").append(button);
+}
+editor.oninput = update;
+editor.onscroll = () => $("lines").scrollTop = editor.scrollTop;
+editor.onselect = editor.onclick = editor.onkeyup = position;
+$("theme").onchange = e => root.style.setProperty("--theme", e.target.selectedIndex);
+$("depth").oninput = e => root.style.setProperty("--depth", e.target.value);
+$("palette").onclick = () => {
+  const light = root.dataset.palette === "dark";
+  root.dataset.palette = light ? "light" : "dark";
+  $("palette").textContent = light ? "Dark mode" : "Light mode";
+};
+$("reset").onclick = () => { buffers[current] = samples[current]; show(current); };
+$("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(editor.value);
+    $("status").textContent = "Copied";
+  } catch {
+    editor.select();
+    $("status").textContent = "Select Copy in your browser";
+  }
+};
+show("fib.zop");
+document.fonts.load('18px "Geist Mono Highlight"').catch(() => {
+  $("status").textContent = "Missing font. Run prepare.sh.";
+});
+</script>
+</html>

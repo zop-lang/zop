@@ -1,0 +1,17 @@
+/* Copyright (c) 2026 Windsor Nguyen.
+ * SPDX-License-Identifier: Apache-2.0 */
+@font-face {
+  font-family: "Geist Mono Highlight";
+  src: url("font/GeistMonoHighlight.woff2") format("woff2");
+  font-display: swap;
+}
+
+.language-zop {
+  font-family: "Geist Mono Highlight", monospace;
+  font-kerning: none;
+  font-variation-settings: "THME" var(--theme, 1), "DPTH" var(--depth, 100);
+  font-palette: light;
+  tab-size: 4;
+}
+
+[data-palette="dark"] .language-zop { font-palette: dark; }
