@@ -5,9 +5,11 @@ interface, formatter, documentation generator, and editor integrations. The
 Language Server Protocol (LSP) process is an adapter over compiler queries, not
 a second parser or type checker.
 
-> **Status:** This page defines the target toolchain contract. The Rust
-> bootstrap has a command-line compiler but no formatter, syntax-highlighting
-> packages, persistent compiler service, language server, or editor extension.
+> The experimental [language server](../../editors/lsp) shares the bootstrap
+> lexer and parser. [VS Code](../../editors/vscode) and
+> [Neovim](../../editors/neovim) provide highlighting, syntax diagnostics,
+> hover, outlines and same-file navigation. Type checking in the editor,
+> completion, formatting and workspace queries remain targets.
 
 ## Goals
 
