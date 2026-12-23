@@ -109,7 +109,6 @@ fn fold_f64(operator: hir::BinaryOperator, left: &Constant, right: &Constant) ->
         B::Subtract => Constant::F64(left - right),
         B::Multiply => Constant::F64(left * right),
         B::Divide => Constant::F64(left / right),
-        B::Remainder => Constant::F64(left % right),
         B::Equal => Constant::Bool(left == right),
         B::NotEqual => Constant::Bool(left != right),
         B::Less => Constant::Bool(left < right),

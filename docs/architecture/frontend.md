@@ -45,12 +45,11 @@ control-flow verification extend this same boundary in later bootstrap slices.
 Control flow, tensors, ownership, effects, and error channels stop with
 structured diagnostics before HIR. Compile-time parameters are not implemented
 in the bootstrap grammar yet.
-The bootstrap also lacks the target language's overflow traps, compound update
-assignments, and fallible numeric members; its scalar arithmetic tests currently
-cover only non-overflowing executions. It still accepts concrete integer `/` as
-truncating division, treats integer `%` as truncating remainder, accepts
-floating `%`, and has no `//` token. Those behaviors are nonconforming with the
-target [numeric contract](numerics.md).
+The Rust frontend types integer `//` and `%` as floor division and floor
+modulo. It rejects floating operands, literal zero divisors and the signed
+minimum paired with literal `-1`. Concrete integers cannot use `/`.
+Compound assignments and fallible numeric members remain open.
+See the [numeric contract](numerics.md).
 
 ## Stage-0 implementation policy
 

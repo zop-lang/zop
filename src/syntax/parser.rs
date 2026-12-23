@@ -14,8 +14,8 @@ use crate::{
 };
 
 use super::{
-    Block, Dimension, FailureType, Function, FunctionKind, Module, Parameter, ParameterMode,
-    TypeBody, TypeDecl, TypeExpression,
+    Block, Dimension, FailureType, Function, FunctionKind, Import, Module, Parameter,
+    ParameterMode, TypeBody, TypeDecl, TypeExpression,
 };
 
 /// Parse one complete Zop source file.
@@ -50,6 +50,7 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
     }
 
     fn parse_module(mut self) -> Result<Module, Diagnostics> {
+        let mut imports = Vec::new();
         let mut types = Vec::new();
         let mut functions = Vec::new();
         while !self.at(TokenKind::Eof) {
@@ -57,6 +58,17 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
                 continue;
             }
 
+            if self.current().text(self.source) == "from" {
+                if !types.is_empty() || !functions.is_empty() {
+                    self.error_current("P0017", "imports must precede declarations");
+                }
+                if let Some(import) = self.parse_import() {
+                    imports.push(import);
+                } else {
+                    self.skip_line();
+                }
+                continue;
+            }
             if self.current().text(self.source) == "type" {
                 if let Some(ty) = self.parse_type_declaration() {
                     types.push(ty);
@@ -74,8 +86,27 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
             self.skip_line();
         }
 
-        let module = Module { types, functions, span: Span::new(0, self.source.len()) };
+        let module = Module { imports, types, functions, span: Span::new(0, self.source.len()) };
         if self.errors.is_empty() { Ok(module) } else { Err(self.errors) }
+    }
+
+    fn parse_import(&mut self) -> Option<Import> {
+        let start = self.bump().span.start;
+        let module = self.expect_identifier("P0017", "expected sibling module name")?;
+        if self.current().text(self.source) != "import" {
+            self.error_current("P0017", "expected import");
+            return None;
+        }
+        self.bump();
+        let mut names = Vec::new();
+        loop {
+            names.push(self.expect_identifier("P0017", "expected imported name")?);
+            if self.eat(TokenKind::Comma).is_none() {
+                break;
+            }
+        }
+        let end = self.expect(TokenKind::Newline, "P0017", "expected end of import")?.span.end;
+        Some(Import { module, names, span: Span::new(start, end) })
     }
 
     fn parse_type_declaration(&mut self) -> Option<TypeDecl> {

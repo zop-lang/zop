@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use melior::{
     Context,
-    dialect::{DialectRegistry, arith, func},
+    dialect::{DialectRegistry, arith, cf, func},
     ir::{
         Block, Location, Module, Region, RegionLike, Type, Value,
         attribute::{FlatSymbolRefAttribute, IntegerAttribute, StringAttribute, TypeAttribute},
@@ -52,6 +52,7 @@ pub(crate) fn with_verified_module<T>(
     context.append_dialect_registry(&registry);
     context.get_or_load_dialect("arith");
     context.get_or_load_dialect("func");
+    context.get_or_load_dialect("cf");
 
     let location = Location::unknown(&context);
     let mut module = Module::new(location);
@@ -226,10 +227,59 @@ impl<'context, 'block, 'hir> ExpressionEmitter<'context, 'block, 'hir> {
             hir::UnaryOperator::Negative => {
                 let operand = require_value(self.emit(operand)?)?;
                 let zero = self.constant(0)?;
-                self.result(arith::subi(zero, operand, self.location)).map(Some)
+                self.checked_sum(zero, operand, true).map(Some)
             }
             hir::UnaryOperator::Not => unsupported("boolean not"),
         }
+    }
+
+    // Overflow is observable even when nobody reads the result. An explicit
+    // assertion keeps the check alive through canonicalization and CSE.
+    fn checked_sum(
+        &self,
+        a: Value<'context, 'block>,
+        b: Value<'context, 'block>,
+        subtract: bool,
+    ) -> BackendResult<Value<'context, 'block>> {
+        let loc = self.location;
+        let result =
+            self.result(if subtract { arith::subi(a, b, loc) } else { arith::addi(a, b, loc) })?;
+        // Addition overflows when both signs differ from the result.
+        // Subtraction requires opposite operand signs and a change from a.
+        let changed = self.result(arith::xori(a, result, loc))?;
+        let other = self.result(arith::xori(b, if subtract { a } else { result }, loc))?;
+        let bits = self.result(arith::andi(changed, other, loc))?;
+        let valid = self.result(arith::cmpi(
+            self.context,
+            arith::CmpiPredicate::Sge,
+            bits,
+            self.constant(0)?,
+            loc,
+        ))?;
+        self.block.append_operation(cf::assert(self.context, valid, "integer overflow", loc));
+        Ok(result)
+    }
+
+    fn checked_product(
+        &self,
+        a: Value<'context, 'block>,
+        b: Value<'context, 'block>,
+    ) -> BackendResult<Value<'context, 'block>> {
+        let loc = self.location;
+        let product = self.block.append_operation(arith::mulsi_extended(a, b, loc));
+        let part = |index| {
+            product
+                .result(index)
+                .map(Value::from)
+                .map_err(|e| lowering_error("M0003", e.to_string()))
+        };
+        let low = part(0)?;
+        // A signed product fits iff its high half is the sign extension of the low half.
+        let sign = self.result(arith::shrsi(low, self.constant(63)?, loc))?;
+        let valid =
+            self.result(arith::cmpi(self.context, arith::CmpiPredicate::Eq, part(1)?, sign, loc))?;
+        self.block.append_operation(cf::assert(self.context, valid, "integer overflow", loc));
+        Ok(low)
     }
 
     fn emit_binary(
@@ -241,11 +291,48 @@ impl<'context, 'block, 'hir> ExpressionEmitter<'context, 'block, 'hir> {
         let left = require_value(self.emit(left)?)?;
         let right = require_value(self.emit(right)?)?;
         let operation = match operator {
-            hir::BinaryOperator::Add => arith::addi(left, right, self.location),
-            hir::BinaryOperator::Subtract => arith::subi(left, right, self.location),
-            hir::BinaryOperator::Multiply => arith::muli(left, right, self.location),
-            hir::BinaryOperator::Divide => arith::divsi(left, right, self.location),
-            hir::BinaryOperator::Remainder => arith::remsi(left, right, self.location),
+            hir::BinaryOperator::Add => return self.checked_sum(left, right, false).map(Some),
+            hir::BinaryOperator::Subtract => return self.checked_sum(left, right, true).map(Some),
+            hir::BinaryOperator::Multiply => return self.checked_product(left, right).map(Some),
+            hir::BinaryOperator::Divide => return unsupported("fractional division"),
+            hir::BinaryOperator::FloorDivide | hir::BinaryOperator::FloorModulo => {
+                // Guard both operations, including MIN % -1 whose quotient
+                // cannot be represented even though the remainder is zero.
+                let ne = |a, b| {
+                    self.result(arith::cmpi(
+                        self.context,
+                        arith::CmpiPredicate::Ne,
+                        a,
+                        b,
+                        self.location,
+                    ))
+                };
+                let nonzero = ne(right, self.constant(0)?)?;
+                self.block.append_operation(cf::assert(
+                    self.context,
+                    nonzero,
+                    "division by zero",
+                    self.location,
+                ));
+                let lhs = ne(left, self.constant(i64::MIN)?)?;
+                let rhs = ne(right, self.constant(-1)?)?;
+                let valid = self.result(arith::ori(lhs, rhs, self.location))?;
+                self.block.append_operation(cf::assert(
+                    self.context,
+                    valid,
+                    "integer overflow",
+                    self.location,
+                ));
+                let quotient = arith::floordivsi(left, right, self.location);
+                if operator == hir::BinaryOperator::FloorDivide {
+                    quotient
+                } else {
+                    // Only the intermediate product and subtraction wrap.
+                    let product =
+                        self.result(arith::muli(right, self.result(quotient)?, self.location))?;
+                    arith::subi(left, product, self.location)
+                }
+            }
             _ => return unsupported("comparison or boolean operation"),
         };
         self.result(operation).map(Some)

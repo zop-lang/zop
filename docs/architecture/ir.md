@@ -69,12 +69,12 @@ borrows MLIR blocks and maps their values directly to Cranelift registers.
 
 ## Implemented bootstrap
 
-The current first-class MLIR layer emits an in-memory module with `func` and
-`arith` operations for `i64` host functions. It verifies the emitted module,
-runs a named scalar pipeline of canonicalization followed by
+The current first-class MLIR layer emits an in-memory module with `func`,
+`arith` and `cf.assert` operations for `i64` host functions. It verifies the
+module and runs a named scalar pipeline of canonicalization followed by
 common-subexpression elimination, enables verification within the pass manager,
 then verifies the transformed module again. A separate backend translator walks
-that result and accepts only constants, integer arithmetic, direct calls, and
+that result and accepts only constants, integer arithmetic, guards, direct calls and
 returns. It produces a small scalar static single-assignment form, where each
 value is defined once. The just-in-time (JIT) and ahead-of-time (AOT) Cranelift
 modules share that form.
@@ -82,8 +82,8 @@ modules share that form.
 This path does not parse textual MLIR and does not bypass MLIR with a second HIR
 lowering. Text output is an observation surface, not a compiler interchange
 format. It has no tensor passes, bufferization, control-flow lowering, or
-reference interpreter yet. Its generic same-type divide and remainder nodes
-represent temporary bootstrap behavior, not the target source contract.
+reference interpreter yet. The Rust frontend emits distinct `FloorDivide` and
+`FloorModulo` nodes for `//` and `%`.
 
 The initial JavaScript path lowers the same typed HIR directly to an ECMAScript
 abstract syntax tree. Its precedence-aware printer emits stable internal names,
@@ -250,9 +250,10 @@ flowchart TD
 
 The CLIF-ready contract is deliberately narrow. The implemented slice permits
 only scalar `i64` values, functions, constants, integer arithmetic, direct
-calls, and returns. Its current integer divide and remainder operations are
-bootstrap scaffolding. The production boundary admits each numeric operation
-only after guards and quotient mode are explicit. Other scalar types, control
+calls, guards and returns. Checked multiplication compares the high word of the signed
+product against the sign extension of its low word.
+The production boundary requires guards and an explicit quotient mode.
+Other scalar types, control
 flow, memory operations, and fixed-width vectors enter the contract only with
 tests that prove their translation. A certified vector schedule may not be
 scalarized after this boundary.

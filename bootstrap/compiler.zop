@@ -168,6 +168,8 @@ fn end_line s: str, p: Cell
     next_line s, p
 
 fn reserved name: str -> bool
+    if same(name, "from") or same(name, "import")
+        return true
     if same(name, "type") or same(name, "case") or same(name, "distinct")
         return true
     if same(name, "fn") or same(name, "kn") or same(name, "mut") or same(name, "give")
@@ -180,7 +182,7 @@ fn reserved name: str -> bool
         return true
     if same(name, "try") or same(name, "to") or same(name, "catch") or same(name, "fail") or same(name, "fails") or same(name, "with")
         return true
-    return same(name, "i64") or same(name, "str") or same(name, "bool") or same(name, "Cell") or same(name, "Map")
+    return same(name, "i64") or same(name, "str") or same(name, "bool") or same(name, "Cell") or same(name, "Map") or same(name, "Io")
 
 fn identifier s: str, p: Cell -> str
     if not letter(at(s, get(p))) or reserved(peek(s, p))
@@ -215,7 +217,7 @@ fn builtin env: Map, name: str, sig: str
 # Only the trusted runtime translation unit uses system symbols and raw
 # addresses. User calls always resolve in the separate z_ namespace.
 fn runtime -> bool
-    return same option(), "--runtime"
+    return same(option(), "--runtime") or same(option(), "--driver")
 
 fn symbol name: str -> str
     if runtime()
@@ -224,7 +226,30 @@ fn symbol name: str -> str
 
 fn runtime_builtins -> Map
     env = table()
-    builtin env, "z_main", "i"
+    if same option(), "--driver"
+        # The trusted driver defines z_main alongside the runtime. Ordinary
+        # source has no binding for any file or process primitive.
+        builtin env, "_NSGetArgv", "i"
+        builtin env, "_NSGetEnviron", "i"
+        builtin env, "_NSGetExecutablePath", "iii"
+        builtin env, "realpath", "iii"
+        builtin env, "mkdtemp", "ii"
+        builtin env, "mkdir", "iii"
+        builtin env, "creat", "iii"
+        builtin env, "unlink", "ii"
+        builtin env, "rmdir", "ii"
+        builtin env, "rename", "iii"
+        builtin env, "open", "iii"
+        builtin env, "close", "ii"
+        builtin env, "posix_spawn_file_actions_init", "ii"
+        builtin env, "posix_spawn_file_actions_addopen", "iiiiii"
+        builtin env, "posix_spawn_file_actions_destroy", "ii"
+        builtin env, "posix_spawn", "iiiiiii"
+        builtin env, "waitpid", "iiii"
+        builtin env, "getrlimit", "iii"
+        builtin env, "setrlimit", "iii"
+    else
+        builtin env, "z_main", "i"
     builtin env, "rt_state", "i"
     builtin env, "rt_word", "ii"
     builtin env, "rt_store", "vii"
@@ -277,6 +302,8 @@ fn kind s: str, p: Cell, env: Map -> str
         return "b"
     if same name, "Cell"
         return "c"
+    if same name, "Io"
+        return "o"
     if same name, "Map"
         return "m"
     if size(lookup(env, join("type:", name))) > 0
@@ -293,6 +320,8 @@ fn typename t: str -> str
         return "bool"
     if same t, "c"
         return "Cell"
+    if same t, "o"
+        return "Io"
     if same t, "m"
         return "Map"
     if at(t, 0) == 64
@@ -313,7 +342,7 @@ fn cat a: str, b: str, c: str -> str
 # source values, local slots and control-flow labels at the same offset.
 # The interpreter consumes the checked stream. It never parses MLIR.
 fn hir -> bool
-    return same(option(), "--emit-hir") or runtime()
+    return same(option(), "--emit-hir") or same(option(), "--bundle-hir") or runtime()
 
 fn mlir text: str
     if not hir()
@@ -439,12 +468,24 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
     if size(result) == 0
         error "unknown name", start
     parens = accept s, p, "("
-    code = cat "func.call @", name, "("
+    target = linked env, name
+    code = cat "func.call @", target, "("
     operands = ""
     params = ""
     i = 1
     wanted = lookup env, argument(name, i)
-    if not parens and size(wanted) == 0
+    has_argument = parens
+    if same lookup(env, "io:entry"), "yes"
+        if same name, "z_main"
+            error "only process entry can supply Io", start
+        if same(name, "z_write") or same(name, "z_input") or same(name, "z_option") or same(name, "z_error")
+            # Check the capability before erasing it at the runtime ABI.
+            capability = expression s, p, env, 1, depth + 1
+            require capability.ty, "o", start
+            if size(wanted) > 0
+                expect s, p, ","
+            has_argument = true
+    if not has_argument and size(wanted) == 0
         error "expected () after function name", start
     while size(wanted) > 0
         if i > 1
@@ -463,7 +504,7 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
         expect s, p, ")"
     if hir()
         value = Value ValueId(start), result
-        event cat(cat("Call ", register(value), " "), result, cat(" ", name, operands))
+        event cat(cat("Call ", register(value), " "), result, cat(" ", target, operands))
         return value
     code = cat code, ") : (", params
     return temporary start, result, cat(code, ") -> ", result_type(result))
@@ -798,7 +839,17 @@ fn assignment s: str, p: Cell, env: Map, start: i64, name: str
     store register(value), slot
     end_line s, p
 
-fn statement s: str, p: Cell, env: Map, depth: i64 -> bool
+# A branch yields the function result only when its enclosing if is
+# itself in tail position. Look past both arms without emitting either.
+fn final_if s: str, start: i64, depth: i64 -> bool
+    p = cell start
+    while indent(s, p) > depth or (indent(s, p) == depth and same(peek(s, p), "else"))
+        while get(p) < size(s) and at(s, get(p)) != 10
+            set p, get(p) + 1
+        next_line s, p
+    return indent(s, p) < depth
+
+fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
     start = get p
     id = number start
     done = join "^done", id
@@ -810,14 +861,15 @@ fn statement s: str, p: Cell, env: Map, depth: i64 -> bool
         no = join "^else", id
         branch register(cond), yes, no
         label yes
-        exits = block s, p, scope(env), depth
+        last = tail and final_if(s, get(p), depth)
+        exits = block s, p, scope(env), depth, last
         if not exits
             jump done
         label no
         other = false
         if indent(s, p) == depth and accept(s, p, "else")
             end_line s, p
-            other = block s, p, scope(env), depth
+            other = block s, p, scope(env), depth, last
         if not other
             jump done
         if exits and other
@@ -834,7 +886,7 @@ fn statement s: str, p: Cell, env: Map, depth: i64 -> bool
         end_line s, p
         branch register(cond), body, done
         label body
-        if not block(s, p, scope(env), depth)
+        if not block(s, p, scope(env), depth, false)
             jump test
         label done
         return false
@@ -856,7 +908,7 @@ fn statement s: str, p: Cell, env: Map, depth: i64 -> bool
     value = expression s, p, env, 1, 0
     end_line s, p
     t = value.ty
-    if explicit or (indent(s, p) < depth and not same(t, "v") and not same(result, "v"))
+    if explicit or (tail and indent(s, p) < depth and not same(t, "v") and not same(result, "v"))
         require t, result, start
         if same t, "v"
             finish ""
@@ -865,7 +917,7 @@ fn statement s: str, p: Cell, env: Map, depth: i64 -> bool
         return true
     return false
 
-fn block s: str, p: Cell, env: Map, parent: i64 -> bool
+fn block s: str, p: Cell, env: Map, parent: i64, tail: bool -> bool
     depth = indent s, p
     if depth > 256
         error "indentation limit", get(p)
@@ -877,7 +929,7 @@ fn block s: str, p: Cell, env: Map, parent: i64 -> bool
             error "unexpected indentation", get(p)
         if exits
             error "unreachable statement", get(p)
-        exits = statement s, p, env, depth
+        exits = statement s, p, env, depth, tail
     return exits
 
 fn function s: str, p: Cell, globals: Map, declare: bool
@@ -891,6 +943,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
     params = ""
     init = ""
     bindings = ""
+    entry = same(name, "z_main") and same(lookup(globals, "io:entry"), "yes")
     count = 0
     while letter at(s, get(p))
         id = number get(p)
@@ -903,6 +956,8 @@ fn function s: str, p: Cell, globals: Map, declare: bool
         slot = join "%slot", id
         put env, param, slot
         put env, slot, t
+        if entry
+            arg = "%zero"
         init = cat init, join("    ", slot), " = memref.alloca() : memref<i64>\n"
         init = join init, cat("    memref.store ", arg, ", ")
         init = cat init, slot, "[] : memref<i64>\n"
@@ -927,6 +982,11 @@ fn function s: str, p: Cell, globals: Map, declare: bool
         if size(lookup(globals, name)) > 0
             error "duplicate function", pos
         put globals, name, result
+        prefix = lookup globals, "module:prefix"
+        if size(prefix) > 0
+            if same name, "z_main"
+                error "imported module cannot define main", pos
+            put globals, join("link:", name), join(prefix, name)
         while indent(s, p) > 0
             while get(p) < size(s) and at(s, get(p)) != 10
                 start = get p
@@ -936,8 +996,17 @@ fn function s: str, p: Cell, globals: Map, declare: bool
             next_line s, p
     else
         put env, "result", result
-        if hir()
-            event cat(cat("Function ", name, " "), result, bindings)
+        name = linked env, name
+        # Only the process entry materializes an Io value. The external
+        # main ABI still takes no arguments on either native backend.
+        if entry
+            params = ""
+            if hir()
+                event cat("Function ", name, " i")
+                event cat("Const", bindings, " o 0")
+        else
+            if hir()
+                event cat(cat("Function ", name, " "), result, bindings)
         mlir cat("  func.func @", name, "(")
         mlir cat(params, ") -> ", result_type(result))
         mlir " {\n"
@@ -946,35 +1015,123 @@ fn function s: str, p: Cell, globals: Map, declare: bool
         emit "%min = arith.constant -9223372036854775808 : i64"
         emit "%neg = arith.constant -1 : i64"
         mlir init
-        exits = block s, p, env, 0
+        exits = block s, p, env, 0, true
         if not exits
             if not same(result, "v")
                 error "missing return value", pos
             finish ""
         mlir "  }\n"
 
-fn program s: str, globals: Map, declare: bool
-    p = cell 0
+fn program s: str, start: i64, globals: Map, declare: bool
+    p = cell start
     next_line s, p
     while get(p) < size(s)
         if indent(s, p) != 0
             error "unexpected indentation", get(p)
+        if same peek(s, p), "from"
+            error "imports must be at the start of the entry file", get(p)
         if accept s, p, "type"
+            if size(lookup(globals, "module:prefix")) > 0
+                error "imported modules support functions only", get(p)
             declaration s, p, globals, declare
         else
             function s, p, globals, declare
 
+# Only the compiler parses imports. Drivers fetch the sibling files named
+# by --imports and supply their bytes in that same order.
+fn imports s: str, p: Cell, names: Map -> i64
+    next_line s, p
+    count = 0
+    while same peek(s, p), "from"
+        if indent(s, p) != 0
+            error "unexpected indentation", get(p)
+        take s, p
+        name = identifier s, p
+        if size(lookup(names, name)) > 0
+            error "duplicate module", get(p)
+        put names, name, "seen"
+        put names, number(count), name
+        expect s, p, "import"
+        i = 0
+        more = true
+        while more
+            put names, argument(name, i), join("z_", identifier(s, p))
+            more = accept s, p, ","
+            i = i + 1
+        end_line s, p
+        if same option(), "--imports"
+            event name
+        count = count + 1
+    return count
+
+fn linked env: Map, name: str -> str
+    target = lookup env, join("link:", name)
+    if size(target) > 0
+        return target
+    return name
+
+# Each file has a decimal byte count, newline, exact source and newline.
+# Keep offsets in the same buffer so labels and string globals stay unique.
+fn frame_end s: str, p: Cell -> i64
+    i = get p
+    if not digit(at(s, i))
+        error "missing module length", i
+    n = 0
+    while digit(at(s, i))
+        n = n * 10 + at(s, i) - 48
+        if n > size(s)
+            error "invalid module length", i
+        i = i + 1
+    if at(s, i) != 10 or at(s, i + 1 + n) != 10
+        error "truncated module", i
+    set p, i + 1
+    return i + 1 + n
+
+fn bind_module unit: str, local: Map, root: Map, names: Map, pos: i64
+    i = 0
+    name = lookup names, argument(unit, i)
+    while size(name) > 0
+        target = lookup local, join("link:", name)
+        if size(target) == 0
+            error cat("unknown import from ", unit, join(": ", slice(name, 2, size(name)))), pos
+        if size(lookup(root, name)) > 0
+            error "duplicate imported name", pos
+        put root, name, lookup(local, name)
+        put root, join("link:", name), target
+        j = 1
+        while size(lookup(local, argument(name, j))) > 0
+            key = argument name, j
+            put root, key, lookup(local, key)
+            j = j + 1
+        i = i + 1
+        name = lookup names, argument(unit, i)
+
 fn main -> i64
-    if size(option()) > 0 and not hir()
+    mode = option()
+    bundle = same(mode, "--bundle-hir") or same(mode, "--bundle-mlir")
+    if size(mode) > 0 and not hir() and not bundle and not same(mode, "--imports")
         error "unknown frontend mode", 0
-    s = input()
+    files = input()
+    p = cell 0
+    stop = size files
+    if bundle
+        stop = frame_end files, p
+    s = slice files, 0, stop
+    names = table()
+    count = imports s, p, names
+    if same mode, "--imports"
+        return 0
+    if count > 0 and not bundle
+        error "imports require the Zop driver", 0
+    start = get p
     mlir "module {\n"
     mlir "  func.func private @z_literal(i64) -> i64\n"
     mlir "  func.func private @zop_record(i64) -> i64\n"
     mlir "  func.func private @zop_init(i64, i64, i64) -> ()\n"
     mlir "  func.func private @zop_field(i64, i64) -> i64\n"
-    globals = builtins()
-    program s, globals, true
+    base = builtins()
+    globals = scope base
+    program s, start, globals, true
     if runtime()
         require lookup(globals, "main"), "i", 0
         require lookup(globals, argument("main", 1)), "i", 0
@@ -982,8 +1139,27 @@ fn main -> i64
         if size(lookup(globals, argument("main", 3))) > 0
             error "runtime main requires argc and argv", 0
     else
-        if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 1))) > 0
+        first = lookup globals, argument("z_main", 1)
+        if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 2))) > 0
             error "expected fn main -> i64", 0
-    program s, globals, false
+        if size(first) > 0
+            if not same first, "o"
+                error "expected fn main -> i64 or fn main io: Io -> i64", 0
+            put base, "io:entry", "yes"
+    i = 0
+    while i < count
+        unit = lookup names, number(i)
+        set p, stop + 1
+        stop = frame_end files, p
+        source = slice files, 0, stop
+        local = scope base
+        put local, "module:prefix", cat("m", number(i), "_")
+        program source, get(p), local, true
+        bind_module unit, local, globals, names, get(p)
+        program source, get(p), local, false
+        i = i + 1
+    if bundle and stop + 1 != size(files)
+        error "unexpected module data", stop
+    program s, start, globals, false
     mlir "}\n"
     return 0

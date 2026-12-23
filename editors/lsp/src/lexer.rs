@@ -17,27 +17,11 @@ mod raw;
 #[path = "../../../src/lexer/token.rs"]
 mod token;
 
-// The self-hosted frontend spells integer division `//`. The seed parser's
-// multiplicative production consumes one Slash. Pair only adjacent slash tokens
-// at that boundary, preserving the original byte ranges of all other tokens.
-pub(crate) fn lex(text: &str) -> Result<Vec<Token>, crate::diagnostic::Diagnostics> {
-    let mut tokens = layout::lex(text)?;
-    tokens.dedup_by(|next, prev| {
-        if prev.kind == TokenKind::Slash
-            && next.kind == TokenKind::Slash
-            && prev.span.end == next.span.start
-            && prev.span.end - prev.span.start == 1
-        {
-            prev.span.end = next.span.end;
-            return true;
-        }
-        false
-    });
-    Ok(tokens)
-}
+pub(crate) use layout::lex;
 pub(crate) use token::{Token, TokenKind};
 
 pub(crate) const ROLES: &[Role] = &[
+    Role::NAMESPACE,
     Role::KEYWORD,
     Role::TYPE,
     Role::FUNCTION,
@@ -95,7 +79,7 @@ pub(crate) fn highlights(text: &str) -> Vec<Highlight> {
                 Err(()) => return None,
                 Ok(R::Integer | R::Float) => Role::NUMBER,
                 Ok(R::Identifier) => match &text[range.clone()] {
-                    "type" | "case" | "distinct" => Role::KEYWORD,
+                    "type" | "case" | "distinct" | "from" | "import" => Role::KEYWORD,
                     _ => Role::VARIABLE,
                 },
                 Ok(
@@ -103,6 +87,7 @@ pub(crate) fn highlights(text: &str) -> Vec<Highlight> {
                     | R::Minus
                     | R::Star
                     | R::Slash
+                    | R::DoubleSlash
                     | R::Percent
                     | R::At
                     | R::Equal

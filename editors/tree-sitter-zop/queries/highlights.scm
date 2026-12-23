@@ -8,6 +8,7 @@
 (float) @number.float
 (boolean) @boolean
 
+["from" "import"] @keyword.import
 ["fn" "kn"] @keyword.function
 ["type" "case" "distinct"] @keyword.type
 ["mut" "give"] @keyword.modifier
@@ -22,6 +23,8 @@
 ["(" ")" "[" "]"] @punctuation.bracket
 
 (identifier) @variable
+(import_declaration module: (identifier) @module)
+(import_declaration name: (identifier) @function)
 (function_declaration name: (identifier) @function)
 (parameter name: (identifier) @variable.parameter)
 (type_declaration name: (identifier) @type)

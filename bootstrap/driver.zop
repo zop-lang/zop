@@ -1,0 +1,266 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# Trusted Darwin driver, compiled together with runtime.zop. Pass arguments
+# directly to posix_spawn. Neither source nor output paths are shell input.
+fn rt_cstr s: str -> i64
+    n = z_size s
+    data = rt_allocate n + 1
+    memcpy data, rt_address(s), n
+    rt_store_byte data + n, 0
+    return data
+
+fn rt_directory path: str -> str
+    i = z_size path
+    while i > 0 and z_byte(path, i - 1) != 47
+        i = i - 1
+    if i == 0
+        return "./"
+    return z_slice path, 0, i
+
+# Resolve the actual toolchain even when invoked through a symlink or PATH.
+fn rt_tools -> str
+    length = rt_allocate 8
+    _NSGetExecutablePath 0, length
+    path = rt_allocate rt_word(length)
+    if _NSGetExecutablePath(path, length) != 0
+        rt_die "cannot locate zop-arm64"
+    resolved = realpath path, 0
+    if resolved == 0
+        rt_die "cannot resolve zop-arm64"
+    return rt_directory z_literal(resolved)
+
+# The longest command is clang with six arguments and a final null pointer.
+fn rt_command tool: str -> i64
+    args = rt_allocate 64
+    rt_store args, rt_cstr(tool)
+    return args
+
+fn rt_tool tool: str, flag: str, source: str, output: str -> i64
+    args = rt_command tool
+    if z_size(flag) != 0
+        rt_store args + 8, rt_cstr(flag)
+    return rt_spawn args, source, output, ""
+
+fn rt_clang first: str, second: str, output: str -> i64
+    args = rt_command "/usr/bin/clang"
+    rt_store args + 8, rt_cstr("-arch")
+    rt_store args + 16, rt_cstr("arm64")
+    rt_store args + 24, rt_cstr("-o")
+    rt_store args + 32, rt_cstr(output)
+    rt_store args + 40, rt_cstr(first)
+    if z_size(second) > 0
+        rt_store args + 48, rt_cstr(second)
+    return rt_spawn args, "", "", ""
+
+fn rt_redirect actions: i64, fd: i64, path: str -> bool
+    if z_size(path) == 0
+        return true
+    flags = 0
+    if fd != 0
+        # Darwin O_WRONLY | O_CREAT | O_TRUNC, owner read/write only.
+        flags = 1537
+    return posix_spawn_file_actions_addopen(actions, fd, rt_cstr(path), flags, 384) == 0
+
+fn rt_spawn args: i64, source: str, output: str, errors: str -> i64
+    actions = rt_allocate 8
+    if posix_spawn_file_actions_init(actions) != 0
+        rt_die "cannot initialize child I/O"
+    pid = rt_allocate 8
+    launched = false
+    if rt_redirect(actions, 0, source) and rt_redirect(actions, 1, output) and rt_redirect(actions, 2, errors)
+        launched = posix_spawn(pid, rt_word(args), actions, 0, args, rt_word(_NSGetEnviron())) == 0
+    posix_spawn_file_actions_destroy actions
+    if not launched
+        rt_diagnostic z_join("zop: failed to start ", z_literal(rt_word(args)))
+        if z_size(source) > 0
+            rt_diagnostic z_join(" with input ", source)
+        rt_diagnostic "\n"
+        # Every byte value, including 127, can be a program exit code.
+        return -1
+    status = rt_allocate 8
+    child = rt_word pid
+    while waitpid(child, status, 0) != child
+        if not rt_interrupted()
+            rt_die "cannot wait for child"
+    # Darwin writes pid_t and wait status into zeroed, word-sized cells.
+    value = rt_word status
+    signal = value % 128
+    if signal != 0
+        return 128 + signal
+    return value // 256 % 256
+
+fn rt_contents path: str -> str
+    fd = open rt_cstr(path), 0
+    if fd >= 2147483648 or fd < 0
+        rt_die z_join("cannot open ", path)
+    text = rt_read fd, z_join("cannot read ", path)
+    if close(fd) != 0
+        rt_die "cannot close comparison file"
+    return text
+
+# Only the driver and its final child inherit this stricter CPU limit.
+fn rt_limit
+    limit = rt_allocate 16
+    if getrlimit(0, limit) != 0
+        rt_die "cannot read CPU limit"
+    if rt_word(limit) > 10
+        rt_store limit, 10
+        if setrlimit(0, limit) != 0
+            rt_die "cannot set CPU limit"
+
+fn rt_shadow program: str, work: str, expected: i64 -> i64
+    actual = z_join work, "/native"
+    errors = z_join work, "/errors"
+    rt_limit()
+    status = rt_spawn rt_command(program), "/dev/null", actual, errors
+    if status >= 0
+        message = rt_contents errors
+        if z_size(message) == 0 and status == expected
+            bytes = rt_contents actual
+            if z_same bytes, rt_contents(z_join(work, "/reference"))
+                z_write bytes
+                return 0
+        rt_diagnostic message
+    rt_diagnostic z_join("shadow mismatch (reference ", z_number(expected))
+    rt_diagnostic z_join(", native ", z_join(z_number(status), ")\n"))
+    return 1
+
+fn rt_frame source: str -> str
+    length = z_join z_number(z_size(source)), "\n"
+    return z_join length, z_join(source, "\n")
+
+fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: str -> i64
+    # Resolve the compiler's identifier list against the entry directory.
+    # Every backend sees the same captured source, including in shadow mode.
+    compiler = z_join tools, "zopc"
+    source = z_join work, "/input"
+    manifest = z_join work, "/imports"
+    rt_save source, text
+    status = rt_tool compiler, "--imports", source, manifest
+    if status != 0
+        return status
+    names = rt_contents manifest
+    flag = "--emit-hir"
+    if z_same mode, "emit-mlir"
+        flag = ""
+    if z_size(names) > 0
+        files = rt_frame text
+        i = 0
+        while i < z_size(names)
+            start = i
+            while z_byte(names, i) != 10
+                i = i + 1
+            path = z_join root, z_join(z_slice(names, start, i), ".zop")
+            # Darwin O_NOFOLLOW | O_NONBLOCK prevents following a sibling
+            # symlink or blocking on an unopened pipe.
+            fd = open rt_cstr(path), 260
+            if fd < 0 or fd >= 2147483648
+                rt_diagnostic z_join("cannot open module ", z_join(path, "\n"))
+                return 1
+            body = rt_read fd, z_join("cannot read ", path)
+            if close(fd) != 0
+                rt_die "cannot close module"
+            files = z_join files, rt_frame(body)
+            i = i + 1
+        rt_save source, files
+        flag = "--bundle-hir"
+        if z_same mode, "emit-mlir"
+            flag = "--bundle-mlir"
+    return rt_tool compiler, flag, source, output
+
+fn rt_clean_inputs work: str
+    unlink rt_cstr(z_join(work, "/input"))
+    unlink rt_cstr(z_join(work, "/imports"))
+
+fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destination: str -> i64
+    if z_same(mode, "emit-hir") or z_same(mode, "emit-mlir")
+        return rt_translate tools, work, root, text, mode, ""
+    hir = z_join work, "/program.hir"
+    status = rt_translate tools, work, root, text, mode, hir
+    if status != 0
+        return status
+    interpreter = rt_command z_join(tools, "zopi")
+    if z_same mode, "interpret"
+        return rt_spawn interpreter, hir, "", ""
+    expected = 0
+    if z_same mode, "shadow"
+        # The interpreter and emitter consume the very same checked bytes.
+        errors = z_join work, "/errors"
+        expected = rt_spawn interpreter, hir, z_join(work, "/reference"), errors
+        if expected < 0
+            return 1
+        message = rt_contents errors
+        if expected >= 128 or z_size(message) != 0
+            rt_diagnostic message
+            rt_diagnostic "reference execution failed\n"
+            return 1
+    emitter = rt_command z_join(tools, "zop-as")
+    if z_same mode, "emit-asm"
+        return rt_spawn emitter, hir, "", ""
+    assembly = z_join work, "/program.s"
+    status = rt_spawn emitter, hir, assembly, ""
+    if status != 0
+        return status
+    program = z_join work, "/program"
+    status = rt_clang assembly, z_join(tools, "runtime.o"), program
+    if status != 0
+        return status
+    if z_same mode, "build"
+        if rename(rt_cstr(program), rt_cstr(destination)) != 0
+            rt_diagnostic z_join("cannot install ", z_join(destination, "\n"))
+            return 1
+        return 0
+    if z_same mode, "shadow"
+        return rt_shadow program, work, expected
+    return rt_spawn rt_command(program), "", "", ""
+
+fn rt_driver -> i64
+    argv = rt_word _NSGetArgv()
+    argc = 0
+    while rt_word(argv + argc * 8) != 0
+        argc = argc + 1
+    mode = z_option()
+    parent = "/tmp/"
+    destination = ""
+    if argc == 5 and z_same(mode, "bootstrap") and z_same(z_literal(rt_word(argv + 24)), "-o")
+        return rt_bootstrap rt_tools(), z_literal(rt_word(argv + 16)), z_literal(rt_word(argv + 32))
+    if argc == 5 and z_same(mode, "build") and z_same(z_literal(rt_word(argv + 24)), "-o")
+        # The final rename must stay on the destination filesystem.
+        destination = z_literal rt_word(argv + 32)
+        directory = realpath rt_cstr(rt_directory(destination)), 0
+        if directory == 0
+            rt_die "cannot resolve output directory"
+        parent = z_join z_literal(directory), "/"
+    else
+        display = z_same(mode, "emit-hir") or z_same(mode, "emit-mlir") or z_same(mode, "emit-asm")
+        execute = z_same(mode, "run") or z_same(mode, "shadow") or z_same(mode, "interpret")
+        if argc != 3 or not (display or execute)
+            rt_diagnostic "usage: zop-arm64 {run|interpret|shadow|emit-hir|emit-mlir|emit-asm} <source> | build <source> -o <executable> | bootstrap <sources> -o <directory>\n"
+            return 2
+    source = z_literal rt_word(argv + 16)
+    if z_size(source) == 0
+        rt_die "empty source path"
+    tools = rt_tools()
+    text = rt_contents source
+    template = rt_cstr z_join(parent, ".zop.XXXXXX")
+    if mkdtemp(template) == 0
+        rt_die z_join("cannot create temporary directory under ", parent)
+    work = z_literal template
+    status = rt_compile tools, work, mode, rt_directory(source), text, destination
+    rt_clean_inputs work
+    unlink rt_cstr(z_join(work, "/program.hir"))
+    unlink rt_cstr(z_join(work, "/program.s"))
+    unlink rt_cstr(z_join(work, "/program"))
+    unlink rt_cstr(z_join(work, "/errors"))
+    unlink rt_cstr(z_join(work, "/reference"))
+    unlink rt_cstr(z_join(work, "/native"))
+    if rmdir(template) != 0
+        rt_die z_join("cannot clean ", work)
+    return status
+
+fn z_main -> i64
+    status = rt_driver()
+    if status < 0
+        return 127
+    return status

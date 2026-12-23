@@ -351,7 +351,8 @@ fn binary_operator(kind: TokenKind) -> Option<(BinaryOperator, u8)> {
         TokenKind::At => (BinaryOperator::Matmul, 5),
         TokenKind::Star => (BinaryOperator::Multiply, 6),
         TokenKind::Slash => (BinaryOperator::Divide, 6),
-        TokenKind::Percent => (BinaryOperator::Remainder, 6),
+        TokenKind::DoubleSlash => (BinaryOperator::FloorDivide, 6),
+        TokenKind::Percent => (BinaryOperator::FloorModulo, 6),
         _ => return None,
     };
     Some(pair)

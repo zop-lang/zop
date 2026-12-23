@@ -10,6 +10,9 @@ use crate::source::Span;
 /// One parsed source file before semantic identities are assigned.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Module {
+    /// Named imports preceding the declarations. Resolution belongs to the driver.
+    pub imports: Vec<Import>,
+
     /// Nominal declarations needed to seed the Zop frontend.
     pub types: Vec<TypeDecl>,
 
@@ -17,6 +20,17 @@ pub struct Module {
     pub functions: Vec<Function>,
 
     /// Byte range covering the complete source file.
+    pub span: Span,
+}
+
+/// A selection of functions from one sibling module.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Import {
+    /// Identifier resolved relative to the source directory.
+    pub module: String,
+    /// Bindings in source order, without wildcard expansion.
+    pub names: Vec<String>,
+    /// Header range used for editor highlighting and diagnostics.
     pub span: Span,
 }
 
@@ -407,6 +421,9 @@ pub enum BinaryOperator {
     /// Fractional division in the target language contract.
     Divide,
 
-    /// Integer remainder in the target language contract.
-    Remainder,
+    /// Integer quotient rounded toward negative infinity.
+    FloorDivide,
+
+    /// Paired modulo whose nonzero result has the divisor's sign.
+    FloorModulo,
 }

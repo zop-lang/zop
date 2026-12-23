@@ -140,16 +140,19 @@ fn rt_interrupted -> bool
     return rt_errno() == 4
 
 fn z_input -> str
+    return rt_read 0, "stdin read failed"
+
+fn rt_read fd: i64, message: str -> str
     capacity = 4096
     data = rt_allocate capacity
     used = 0
     while true
-        n = read 0, data + used, capacity - used
+        n = read fd, data + used, capacity - used
         if n == 0
             return rt_text data, used
         if n < 0
             if not rt_interrupted()
-                rt_die "stdin read failed"
+                rt_die message
         else
             used = used + n
             if used == capacity

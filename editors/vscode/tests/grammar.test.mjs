@@ -68,3 +68,9 @@ test('documentation tags, code fences and trailing comments stay distinct', () =
         ['## @param x', 'comment.line.number-sign.zop'],
     ]);
 });
+
+test('named sibling imports use the Zop import scope', () => {
+    const tokens = new Map(tokenize(readFileSync('../../examples/imports/main.zop', 'utf8')));
+    assert.equal(tokens.get('from'), 'keyword.control.import.zop');
+    assert.equal(tokens.get('import'), 'keyword.control.import.zop');
+});

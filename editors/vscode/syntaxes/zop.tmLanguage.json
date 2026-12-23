@@ -28,6 +28,7 @@
         { "match": "@[a-zA-Z_]+", "name": "keyword.other.documentation.zop" }
       ]
     },
+    { "match": "\\b(from|import)\\b", "name": "keyword.control.import.zop" },
     { "match": "#.*$", "name": "comment.line.number-sign.zop" },
     { "begin": "\\braw\"\"\"\\s*$", "end": "^\\s*\"\"\"", "name": "string.quoted.triple.raw.zop" },
     {

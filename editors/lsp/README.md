@@ -24,8 +24,8 @@ the document URI or runs the program. Positions use UTF-16 code units.
 While you edit, the lexer supplies tokens and the parser reports syntax
 errors. A successful parse adds document symbols, semantic roles, hover
 and same-file definitions for functions, types, cases, parameters and
-locals. The syntax adapter recognizes the self-hosted compiler's `//`
-spelling. It performs no arithmetic or type checking.
+locals. The shared lexer treats `//` as a single operator. The server performs no
+arithmetic or type checking.
 
 The compiler remains the authority on program validity. Cross-file
 navigation, completion, formatting and rename are still planned.

@@ -18,7 +18,7 @@ additional control flow, runtime symbols and checked arithmetic.
 
 ## Implemented bootstrap
 
-The current MLIR layer emits `func` and `arith`, verifies the emitted module,
+The current MLIR layer emits `func`, `arith` and `cf.assert`, verifies the emitted module,
 runs canonicalization and common-subexpression elimination with the MLIR pass
 manager verifier enabled, and verifies the transformed module again. The
 backend translates the resulting host `fn` operations over `i64` into one
@@ -28,11 +28,11 @@ Typed just-in-time (JIT) invocation supports zero, one, or two `i64` arguments.
 It checks the function signature before entering its isolated unsafe call
 boundary.
 
-The bootstrap arithmetic path does not yet emit the language's overflow traps.
-Its implemented claim therefore covers non-overflowing executions only;
-build-invariant trapping arithmetic is required before the scalar subset is
-semantically complete. Its native `i64` `/` and `%` path also implements
-truncating bootstrap behavior that is not valid target Zop source semantics.
+Both native paths guard integer `//` and `%` against zero and signed
+division overflow. The Rust frontend also emits explicit `cf.assert`
+guards for `i64` addition, subtraction, negation and multiplication.
+These guards survive removal of an unused result. The self-hosted frontend
+uses the checked operations described in the [native boundary](self-hosting.md#mlir-boundary).
 
 Compilation targets the current host. `zop mlir` prints verified MLIR and
 `zop object` writes a native object. Unsupported MLIR operations and types

@@ -44,43 +44,51 @@ Build this version once with the Rust seed before using it to rebuild itself.
 
 ### Self-hosted ARM64 backend
 
-On Apple Silicon, the [Zop emitter](../../bootstrap/arm64.zop) lowers
-checked HIR directly to Darwin assembly. Seed it once from the installed
-MLIR compiler. The second command runs the native result against the
-reference interpreter.
+On Apple Silicon, the [native driver](../../bootstrap/driver.zop) uses the
+[Zop emitter](../../bootstrap/arm64.zop) to lower checked HIR to Darwin
+assembly. Seed once from the installed MLIR compiler. The native driver
+can then rebuild its own toolchain directly.
 
 ```sh
 tools/bootstrap-arm64.sh .zop/arm64 --seed .zop
-.zop/arm64/zop-arm64 shadow examples/fibonacci.zop
-.zop/arm64/zop-arm64 emit-asm examples/records.zop
-tools/bootstrap-arm64.sh .zop/arm64 --from .zop/arm64
+.zop/arm64/zop-arm64 bootstrap ./bootstrap -o .zop/next
+.zop/next/zop-arm64 shadow examples/fibonacci.zop
+.zop/next/zop-arm64 emit-asm examples/records.zop
 ```
 
-The last command needs two prior executables, `zopc` and `zop-as`, plus
-shell tools and the system assembler and linker. Each generation first
-compiles [runtime.zop](../../bootstrap/runtime.zop), then links the new
-frontend, emitter and interpreter with that runtime. Both generations
-must agree on HIR, assembly and objects for all four inputs and on the
-three final executables. No existing `runtime.o` is copied into the build.
+The [native bootstrap](../../bootstrap/bootstrap.zop) takes a trusted
+source directory and an output directory. It needs three installed
+executables (`zop-arm64`, `zopc` and `zop-as`), macOS system libraries and
+`/usr/bin/clang` for assembly and linking. The old interpreter and runtime
+object can be absent. Run it only on trusted compiler sources. Rebuilding
+executes the new compiler.
 
-Use `--seed` once when upgrading from a compiler that predates the
-runtime translation mode. Keep that initial MLIR seed available for
-recovery.
+1. Snapshot the sources. The interpreter and emitter each import their
+   functions from the shared [tape reader](../../bootstrap/tape.zop).
+2. Build a fresh runtime, frontend and emitter with the installed tools.
+   This stage lets a change to lowering produce a different first translation.
+3. Build the complete toolchain with those tools, then rebuild with the result.
+   Require byte-identical HIR, assembly and objects for five translation units
+   and identical executables for all four tools.
+4. Only after all comparisons pass, replace the four tools and `runtime.o`
+   by individual renames. Use a fresh output directory when another process
+   needs to use the old toolchain during installation.
 
-The runtime owns process-lifetime allocation, record initialization,
-cells, scoped maps, byte strings, integer formatting, buffered output
-and process entry. Its private `--runtime` mode exposes word and byte
-operations, process state and a fixed set of Darwin library calls to
-this trusted source. Ordinary programs cannot resolve those operations.
-This is a bootstrap boundary. General foreign calls, typed pointers
-and verified unsafe blocks remain language work.
+For recovery from a two-tool install that predates the native driver, run
+`tools/bootstrap-arm64.sh .zop/next --from .zop/arm64`. This builds a
+temporary driver from `zopc` and `zop-as`, then delegates the proof to Zop.
+Keep the MLIR seed for recovery from older runtime interfaces.
 
-The emitter and interpreter both read the checked instruction stream
-with [tape.zop](../../bootstrap/tape.zop). The bootstrap scripts prepend
-that file to each tool until Zop has modules. The native driver assembles
-each translation with Clang and links it against `runtime.o`. A missing
-emitter or unsupported input fails the build. The default `zop` driver
-continues to use MLIR and Cranelift.
+The [runtime](../../bootstrap/runtime.zop) owns process-lifetime allocation,
+records, cells, scoped maps, byte strings, formatting and buffered I/O.
+Only trusted translation modes can use raw addresses. The private
+`--driver` mode also binds Darwin file and process calls. Ordinary programs
+cannot resolve those operations. General foreign calls, typed pointers and
+the public `Io` interface remain language work.
+
+The native driver launches sibling tools directly with argument vectors.
+`shadow` hands the same checked HIR to the interpreter and emitter. A missing
+tool fails the command. The default `zop` driver still uses MLIR and Cranelift.
 
 This initial emitter passes up to eight word-sized arguments in registers
 and stores values across calls in distinct stack slots. It rejects
@@ -110,8 +118,10 @@ with no promise of support for arbitrary third-party MLIR.
 
 ### Current subset
 
-A program has one `fn main -> i64`. Its result is the exit status from 0
-through 255. Use `write` and `number` for output. Input and output are
+A program has one `fn main -> i64` or `fn main io: Io -> i64`. Its result
+is the exit status from 0 through 255. The second form checks [explicit
+stream access](io.md#experimental-standard-streams) across all modules.
+Use `write` and `number` for output. Input and output are
 buffered, and allocated storage lasts for the process. The compiler
 supports typed parameters and results, inferred locals, assignment,
 forward calls, recursion, `if`/`else`, `while`, short-circuit booleans,
@@ -133,7 +143,30 @@ The bootstrap types `str`, `Cell` and `Map` and the functions listed in
 `builtins` are a temporary runtime interface. The compiler accepts ASCII
 identifiers and byte strings, limits expression nesting to 128 levels and
 indentation to 256 spaces. It does not implement the full type system,
-modules or ownership. The default code generator remains a Rust binary.
+packages or ownership. The default code generator remains a Rust binary.
+
+### Named sibling imports
+
+Place `from greetings import greet` at the top of the entry file to bind
+a function from `greetings.zop` in the same directory. Import several
+functions from one file on the same line. The compiler checks each
+file in its own scope. Unselected helpers can call one another without
+leaking into the entry module. This slice supports one level of function
+imports. It rejects nested imports, type exports, wildcards and symlinks.
+
+Both drivers ask `zopc --imports` for the sibling names. Each file enters
+the frontend as a byte count, a newline, the exact source and a newline.
+The checked stream and MLIR use the same snapshot. For a bundled program,
+byte offsets refer to this shared buffer. The compiler seed itself must
+remain a single file.
+
+```sh
+.zop/zop shadow examples/imports/main.zop
+.zop/arm64/zop-arm64 shadow examples/imports/main.zop
+```
+
+When upgrading a compiler that predates these imports, use the two-tool
+recovery command above once. Subsequent native builds use the Zop driver.
 
 ## Production self-hosting
 

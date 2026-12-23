@@ -44,11 +44,12 @@ Omit the filter to run the fixed corpus too. It requires `clang` and
 `clang++` on the path. C17 and C++20 callers each link the emitted object,
 evaluate the expression themselves, and compare both answers with Rust.
 
-The corpus covers every pair of signed bytes, plus 16-bit endpoints and
-separate full-width call cases. Each intermediate must fit in `i64`. Remainder
-uses a nonnegative dividend and a positive divisor. Overflow traps, floor
-division, and mixed-sign modulo require Zop's own [numeric rules](numerics.md)
-as the reference.
+The expression corpus covers every signed byte pair and the 16-bit
+endpoints. A separate floor arithmetic corpus pairs every signed byte and
+both 64-bit endpoints, omitting zero divisors and the unrepresentable
+minimum divided by `-1`. The Rust oracle uses a Euclidean remainder and a
+widened quotient. C and C++ correct truncation when the signs differ and
+the quotient is inexact. See [Numeric semantics](numerics.md).
 
 ## Semantic oracle
 
@@ -65,8 +66,9 @@ scalar instruction stream, upstream of MLIR. A compiler built with
 `shadow` reads the source once. It captures the interpreter's output and
 exit status, compiles the same bytes through MLIR and Cranelift, then
 compares the native program's standard output byte for byte and checks its
-status. It publishes the output only on agreement. Run it on deterministic
-fixtures. The reference path supports scalar arithmetic, conditionals,
+status. On Apple Silicon, `zop-arm64 shadow` shares a single HIR file
+between the interpreter and ARM64 emitter. Both drivers publish the output
+only on agreement. Run them on deterministic fixtures. The reference path supports scalar arithmetic, conditionals,
 loops, recursion, records, distinct words, case tags, string literals, `write`, `number`, `size`, `same` and
 `join`. Its limits are one million instructions and 128 nested calls.
 

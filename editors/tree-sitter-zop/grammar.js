@@ -11,7 +11,9 @@ module.exports = grammar({
   externals: $ => [$._newline, $._indent, $._dedent, $._error_recovery],
 
   rules: {
-    source_file: $ => repeat(choice($.function_declaration, $.type_declaration)),
+    source_file: $ => seq(repeat($.import_declaration), repeat(choice($.function_declaration, $.type_declaration))),
+    import_declaration: $ => seq('from', field('module', $.identifier), 'import',
+      field('name', $.identifier), repeat(seq(',', field('name', $.identifier))), $._newline),
 
     type_declaration: $ => seq('type', field('name', $.identifier), choice(
       seq(choice('distinct', '='), $.type, $._newline),

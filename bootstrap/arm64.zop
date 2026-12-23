@@ -1,6 +1,8 @@
 # Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
+from tape import end, word, line, decimal, string_value
+
 # Darwin arm64 backend for the checked instruction stream.
 # Each value lives in one stack slot across calls. Only the first eight
 # argument registers and caller-saved scratch registers are needed.

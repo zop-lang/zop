@@ -6,6 +6,19 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Select functions from sibling modules with `from greetings import greet`.
+  Pass `Io` from the entry point to check standard stream access.
+- Only a final conditional can supply a function's implicit return value.
+
+- Trap on native Rust `i64` overflow even when the result is discarded.
+  Use `//` to divide integer values.
+
+- Align native Rust `i64` quotient and modulo with Zop floor arithmetic.
+  The editor and compiler now share one `//` token.
+
+- Rebuild the Apple Silicon compiler, runtime and driver with
+  `zop-arm64 bootstrap ./bootstrap -o <directory>`.
+
 - Highlight Zop in VS Code, Neovim and web examples. Use `zop-lsp` for syntax
   diagnostics, hover, document symbols and same-file definitions.
 

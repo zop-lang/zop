@@ -36,8 +36,8 @@ quick to learn.
 
 ## Run the self-hosted compiler
 
-The [experimental compiler](bootstrap/compiler.zop) reads a single Zop file
-and emits MLIR. Cranelift generates the native object and Clang links it.
+The [experimental compiler](bootstrap/compiler.zop) reads a Zop entry file
+and its named sibling imports, then emits MLIR. Cranelift generates the native object and Clang links it.
 The first build uses Rust 1.95 and LLVM/MLIR 22 as described below.
 
 ```sh
@@ -64,8 +64,37 @@ executables before installing the compiler. The [bootstrap guide](docs/architect
 describes the supported subset and the remaining production gates.
 
 On Apple Silicon, the [experimental ARM64 backend](docs/architecture/self-hosting.md#self-hosted-arm64-backend)
-can rebuild the frontend, interpreter, code generator and runtime from Zop
-source using two previous Zop executables and the system assembler and linker.
+can rebuild its frontend, interpreter, emitter, runtime and command-line
+driver from Zop source. Seed once from the installed MLIR toolchain, then
+use the native driver for subsequent builds.
+
+```sh
+tools/bootstrap-arm64.sh .zop/arm64 --seed .zop
+.zop/arm64/zop-arm64 bootstrap ./bootstrap -o .zop/next
+.zop/next/zop-arm64 shadow examples/records.zop
+```
+
+The first `bootstrap` is the command. The second is the directory containing
+the compiler sources. The native build uses the macOS assembler and linker
+and needs no Rust, LLVM development libraries or shell scripts.
+
+## Pass I/O to a helper
+
+[This example](examples/imports/main.zop) selects one function from
+[greetings.zop](examples/imports/greetings.zop). The `Io` parameter makes
+access to standard streams explicit.
+
+```zop
+from greetings import greet
+
+fn main io: Io -> i64
+    greet io, "Zop"
+    0
+```
+
+Run `.zop/zop shadow examples/imports/main.zop`. Both paths print
+`hello, Zop!`. See [named sibling imports](docs/architecture/self-hosting.md#named-sibling-imports)
+for the current limits.
 
 ## Edit Zop
 

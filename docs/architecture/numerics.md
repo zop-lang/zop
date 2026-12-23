@@ -4,11 +4,9 @@ Zop fixes numeric type, precision, rounding, and failure behavior before
 lowering. A backend may optimize a proven operation, but it cannot choose a
 different numeric representation from runtime values or target convenience.
 
-> **Status:** This page defines target language semantics. The Rust bootstrap
-> still accepts same-type `/` and `%` for every numeric type. Integer `/`,
-> floating `%`, and truncating integer `%` are nonconforming scaffolding. The
-> bootstrap does not implement `//`, numeric cast policy, arithmetic
-> traps, or floating-point profiles yet.
+> The Rust native path checks signed `i64` addition, subtraction, negation,
+> multiplication, floor division and modulo. Cross-target trap diagnostics,
+> casts and floating-point profiles remain incomplete.
 
 ## Invariants
 

@@ -50,7 +50,7 @@ fn invariant_self_hosting_reaches_a_fixed_point_and_runs_new_programs() {
     check_shadow(&zop, &dir);
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     check_arm64(&next, &dir);
-    check_disagreement(&zop, &dir);
+    check_disagreement(&dir.join("zop"), &dir);
     check_rejections(&zop, &dir);
 
     // Interpreting the checked program must not invoke the native pipeline.
@@ -234,7 +234,66 @@ fn check_types(zop: &Path, dir: &Path) {
     }
 }
 
+fn check_modules(driver: &Path, dir: &Path) {
+    let entry = dir.join("import test.zop");
+    fs::write(
+        dir.join("a.zop"),
+        "fn helper x: i64 -> i64\n    x + 1\nfn inc x: i64 -> i64\n    helper x",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b.zop"),
+        "fn helper x: i64 -> i64\n    x * 2\nfn twice x: i64 -> i64\n    helper x\n",
+    )
+    .unwrap();
+    fs::write(dir.join("ambient.zop"), "fn leak\n    write \"unbound\"\n").unwrap();
+    let program = "from a import inc\nfrom b import twice\nfn main io: Io -> i64\n    write io, number(twice(inc(20)))\n    0\n";
+    fs::write(&entry, program).unwrap();
+    assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"42");
+    assert_eq!(
+        run(Command::new(driver).args(["shadow", "examples/imports/main.zop"])).stdout,
+        b"hello, Zop!\n"
+    );
+    for (replace, with, diagnostic) in [
+        ("twice(inc(20))", "helper(1)", "unknown name"),
+        ("import inc", "import inc, inc", "duplicate imported name"),
+        ("import inc", "import absent", "unknown import"),
+        ("from a", "from ../a", "expected identifier"),
+        ("from a", "from missing", "cannot open module"),
+        ("from a import inc", "from ambient import leak", "expected Io"),
+        ("inc(20)", "inc(true)", "expected i64"),
+    ] {
+        fs::write(&entry, program.replace(replace, with)).unwrap();
+        let output = Command::new(driver).arg("emit-hir").arg(&entry).output().unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{output:?}");
+    }
+
+    // A cleanup call at the end of an arm used to return from the driver
+    // before the next stage ran. Only a final if can yield the result.
+    fs::write(&entry, "fn marker -> i64\n    7\nfn main -> i64\n    if true\n        marker()\n    write \"continued\"\n    if false\n        1\n    else\n        0\n").unwrap();
+    assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"continued");
+}
+
 fn check_shadow(zop: &Path, dir: &Path) {
+    check_modules(zop, dir);
+    assert_eq!(
+        run(Command::new(zop).args(["shadow", "examples/hello.zop"])).stdout,
+        b"hello, Zop!\n"
+    );
+    let invalid = dir.join("invalid-io.zop");
+    for (body, diagnostic) in [
+        ("write \"unbound\"", "expected Io"),
+        ("write 0, \"forged\"", "expected Io"),
+        ("main io", "only process entry"),
+        ("option 0", "expected Io"),
+    ] {
+        fs::write(&invalid, format!("fn main io: Io -> i64\n    {body}\n    0\n")).unwrap();
+        let failed = Command::new(zop).arg("emit-hir").arg(&invalid).output().unwrap();
+        assert_eq!(failed.status.code(), Some(1));
+        assert!(failed.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains(diagnostic), "{failed:?}");
+    }
     let source = dir.join("lazy.zop");
     fs::write(
         &source,
@@ -266,8 +325,7 @@ fn check_disagreement(zop: &Path, dir: &Path) {
     let interpreter = dir.join("zopi");
     fs::write(&wrong, "fn main -> i64\n    write(\"wrong\")\n    return 0\n").unwrap();
     run(Command::new(zop).arg("build").arg(&wrong).arg("-o").arg(&interpreter));
-    let driver = dir.join("zop");
-    let shadow = Command::new(driver).args(["shadow", "examples/fibonacci.zop"]).output().unwrap();
+    let shadow = Command::new(zop).args(["shadow", "examples/fibonacci.zop"]).output().unwrap();
     assert_eq!(shadow.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&shadow.stderr).contains("shadow mismatch"));
     assert!(shadow.stdout.is_empty());
@@ -290,7 +348,20 @@ fn check_arm64(seed: &Path, dir: &Path) {
         .arg("--from")
         .arg(&seed_only)
         .env("PATH", "/usr/bin:/bin"));
-    for tool in ["zopc", "zop-as", "zopi", "runtime.o"] {
+    // A native installation can rebuild in place with no shell, runtime
+    // object, interpreter or Rust/MLIR tools in its input directory.
+    let native = seed_only.join("zop-arm64");
+    fs::copy(first.join("zop-arm64"), &native).unwrap();
+    run(Command::new(&native)
+        .args(["bootstrap", "bootstrap", "-o"])
+        .arg(&seed_only)
+        .env("PATH", ""));
+    for tool in ["zopc", "zop-as", "zopi", "runtime.o", "zop-arm64"] {
+        assert_eq!(
+            fs::read(first.join(tool)).unwrap(),
+            fs::read(seed_only.join(tool)).unwrap(),
+            "{tool} rebuilt by Zop"
+        );
         assert_eq!(
             fs::read(first.join(tool)).unwrap(),
             fs::read(next.join(tool)).unwrap(),
@@ -310,6 +381,9 @@ fn check_arm64(seed: &Path, dir: &Path) {
     check_shadow(&driver, &next);
     check_arm64_frames(&driver, &next);
     check_runtime(&driver, &next);
+    check_native_driver(&native, &seed_only);
+    check_native_rebuild(&native, &seed_only);
+    check_disagreement(&native, &seed_only);
 
     let invalid = next.join("broken.zop");
     fs::write(&invalid, "fn main -> i64\n    missing()\n").unwrap();
@@ -324,6 +398,85 @@ fn check_arm64(seed: &Path, dir: &Path) {
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("zop-as"));
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_native_driver(driver: &Path, dir: &Path) {
+    use std::os::unix::fs::symlink;
+
+    // Both paths contain shell syntax. The installed driver must find its
+    // siblings even through an alias and pass every path as one argument.
+    let alias = dir.join("bin").join("zop");
+    fs::create_dir(alias.parent().unwrap()).unwrap();
+    symlink(driver, &alias).unwrap();
+    let source = dir.join("a $source; 'file'.zop");
+    let output = dir.join("program $(unused)");
+    fs::write(&source, "fn main -> i64\n    write \"agreed\"\n    127\n").unwrap();
+    let compared = run(Command::new(&alias).arg("shadow").arg(&source).env("PATH", ""));
+    assert_eq!(compared.stdout, b"agreed");
+    run(Command::new(driver).arg("build").arg(&source).arg("-o").arg(&output));
+    let previous = fs::read(&output).unwrap();
+    let result = Command::new(&output).output().unwrap();
+    assert_eq!(result.status.code(), Some(127));
+    assert_eq!(result.stdout, b"agreed");
+
+    // Neither raw addresses nor process creation belong to user programs.
+    fs::write(&source, "fn main -> i64\n    posix_spawn 0, 0, 0, 0, 0, 0\n").unwrap();
+    let rejected =
+        Command::new(driver).arg("build").arg(&source).arg("-o").arg(&output).output().unwrap();
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("unknown name"));
+    assert!(rejected.stdout.is_empty());
+    assert_eq!(fs::read(&output).unwrap(), previous);
+    assert!(!fs::read_dir(dir).unwrap().any(|entry| {
+        let name = entry.unwrap().file_name();
+        let name = name.to_string_lossy();
+        name.starts_with(".zop.") || name.starts_with(".bootstrap.")
+    }));
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn check_native_rebuild(driver: &Path, dir: &Path) {
+    let sources = dir.join("edited sources");
+    let out = dir.join("new install");
+    fs::create_dir(&sources).unwrap();
+    for entry in fs::read_dir("bootstrap").unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().extension().is_some_and(|ext| ext == "zop") {
+            fs::copy(entry.path(), sources.join(entry.file_name())).unwrap();
+        }
+    }
+    let rebuild = || {
+        let mut cmd = Command::new(driver);
+        cmd.arg("bootstrap").arg(&sources).arg("-o").arg(&out).env("PATH", "");
+        cmd
+    };
+
+    // A real edit to the emitter changes the initial assembly. The next two
+    // translations must agree, and the installed tool must contain the edit.
+    let emitter = sources.join("arm64.zop");
+    let original = fs::read_to_string(&emitter).unwrap();
+    let edited =
+        original.replace("    emit \".text\"", "    emit \".text\"\n    emit \"// rebuilt\"");
+    fs::write(&emitter, edited).unwrap();
+    run(&mut rebuild());
+    let asm = run(Command::new(out.join("zop-arm64")).args(["emit-asm", "examples/records.zop"]));
+    assert!(String::from_utf8_lossy(&asm.stdout).contains("// rebuilt"));
+    let installed = fs::read(out.join("zop-as")).unwrap();
+
+    // This emitter rewrites the literal in its own condition. On the next
+    // generation it no longer recognizes the original spelling.
+    let unstable = original.replace(
+        "    text = string_value token",
+        "    text = string_value token\n    if same text, \"generation one\"\n        text = \"generation two\"",
+    );
+    fs::write(&emitter, unstable).unwrap();
+    let failed = rebuild().output().unwrap();
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("bootstrap mismatch in zop-as.s"));
+    assert!(failed.stdout.is_empty());
+    assert_eq!(fs::read(out.join("zop-as")).unwrap(), installed);
+    assert_eq!(fs::read_dir(out).unwrap().count(), 5);
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
