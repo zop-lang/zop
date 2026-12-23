@@ -1,0 +1,6 @@
+fn message name: str -> str
+    join "hello, ", name
+
+fn greet io: Io, name: str
+    write io, message(name)
+    write io, "!\n"

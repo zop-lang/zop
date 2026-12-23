@@ -21,6 +21,17 @@ type Scope = HashMap<String, usize>;
 
 pub(crate) fn resolve(doc: &mut Document, module: &Module) {
     let mut globals = Scope::new();
+    for import in &module.imports {
+        // An imported name navigates to its binding in this buffer. The
+        // syntax-only server never opens another file on the client's behalf.
+        let first = doc.first(import.span);
+        doc.marks[first + 1].role = Role::NAMESPACE;
+        for (i, name) in import.names.iter().enumerate() {
+            let index = first + 3 + i;
+            doc.declare(index, Role::FUNCTION);
+            globals.insert(name.clone(), index);
+        }
+    }
     for ty in &module.types {
         let kind = match ty.body {
             TypeBody::Cases(_) => SymbolKind::ENUM,

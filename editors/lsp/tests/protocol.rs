@@ -67,6 +67,9 @@ fn invariant_bootstrap_sources_and_examples_have_clean_syntax_and_navigable_symb
         include_str!("../../../bootstrap/arm64.zop"),
         include_str!("../../../bootstrap/tape.zop"),
         include_str!("../../../examples/answer.zop"),
+        include_str!("../../../examples/hello.zop"),
+        include_str!("../../../examples/imports/main.zop"),
+        include_str!("../../../examples/imports/greetings.zop"),
         include_str!("../../../examples/fibonacci.zop"),
         include_str!("../../../examples/records.zop"),
     ] {
@@ -147,4 +150,16 @@ fn invariant_qualified_case_names_resolve_in_their_own_type() {
     assert_eq!(out[2]["result"]["range"]["start"], json!({"line":2,"character":5}));
     assert_eq!(out[3]["result"]["range"]["start"], json!({"line":4,"character":9}));
     assert_eq!(out[4]["result"]["contents"]["value"], "case Both");
+}
+
+#[test]
+fn invariant_imported_calls_point_to_the_local_binding() {
+    let out = session(vec![
+        open(include_str!("../../../examples/imports/main.zop")),
+        request("definition", 3, 5),
+        request("hover", 3, 5),
+    ]);
+    assert_eq!(out[1]["params"]["diagnostics"], json!([]));
+    assert_eq!(out[2]["result"]["range"]["start"], json!({"line":0,"character":22}));
+    assert_eq!(out[3]["result"]["contents"]["value"], "from greetings import greet");
 }

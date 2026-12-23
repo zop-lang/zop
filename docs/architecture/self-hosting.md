@@ -63,8 +63,8 @@ executables (`zop-arm64`, `zopc` and `zop-as`), macOS system libraries and
 object can be absent. Run it only on trusted compiler sources. Rebuilding
 executes the new compiler.
 
-1. Read the sources once. Join the shared [tape reader](../../bootstrap/tape.zop)
-   to the interpreter and emitter until Zop has modules.
+1. Snapshot the sources. The interpreter and emitter each import their
+   functions from the shared [tape reader](../../bootstrap/tape.zop).
 2. Build a fresh runtime, frontend and emitter with the installed tools.
    This stage lets a change to lowering produce a different first translation.
 3. Build the complete toolchain with those tools, then rebuild with the result.
@@ -118,8 +118,10 @@ with no promise of support for arbitrary third-party MLIR.
 
 ### Current subset
 
-A program has one `fn main -> i64`. Its result is the exit status from 0
-through 255. Use `write` and `number` for output. Input and output are
+A program has one `fn main -> i64` or `fn main io: Io -> i64`. Its result
+is the exit status from 0 through 255. The second form checks [explicit
+stream access](io.md#experimental-standard-streams) across all modules.
+Use `write` and `number` for output. Input and output are
 buffered, and allocated storage lasts for the process. The compiler
 supports typed parameters and results, inferred locals, assignment,
 forward calls, recursion, `if`/`else`, `while`, short-circuit booleans,
@@ -141,7 +143,30 @@ The bootstrap types `str`, `Cell` and `Map` and the functions listed in
 `builtins` are a temporary runtime interface. The compiler accepts ASCII
 identifiers and byte strings, limits expression nesting to 128 levels and
 indentation to 256 spaces. It does not implement the full type system,
-modules or ownership. The default code generator remains a Rust binary.
+packages or ownership. The default code generator remains a Rust binary.
+
+### Named sibling imports
+
+Place `from greetings import greet` at the top of the entry file to bind
+a function from `greetings.zop` in the same directory. Import several
+functions from one file on the same line. The compiler checks each
+file in its own scope. Unselected helpers can call one another without
+leaking into the entry module. This slice supports one level of function
+imports. It rejects nested imports, type exports, wildcards and symlinks.
+
+Both drivers ask `zopc --imports` for the sibling names. Each file enters
+the frontend as a byte count, a newline, the exact source and a newline.
+The checked stream and MLIR use the same snapshot. For a bundled program,
+byte offsets refer to this shared buffer. The compiler seed itself must
+remain a single file.
+
+```sh
+.zop/zop shadow examples/imports/main.zop
+.zop/arm64/zop-arm64 shadow examples/imports/main.zop
+```
+
+When upgrading a compiler that predates these imports, use the two-tool
+recovery command above once. Subsequent native builds use the Zop driver.
 
 ## Production self-hosting
 

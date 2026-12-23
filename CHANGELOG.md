@@ -6,6 +6,10 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Select functions from sibling modules with `from greetings import greet`.
+  Pass `Io` from the entry point to check standard stream access.
+- Only a final conditional can supply a function's implicit return value.
+
 - Trap on native Rust `i64` overflow even when the result is discarded.
   Use `//` to divide integer values.
 

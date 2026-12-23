@@ -18,6 +18,9 @@ use zop::syntax::{
 pub(super) fn emit() -> Result<String, String> {
     let module = syntax::parse(include_str!("../bootstrap/compiler.zop"))
         .map_err(super::format_diagnostics)?;
+    if !module.imports.is_empty() {
+        return Err("the initial compiler seed must be a single module".into());
+    }
     let mut out = String::from("#include \"zop.h\"\n");
     for ty in &module.types {
         declaration(&mut out, ty);

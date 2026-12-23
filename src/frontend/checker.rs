@@ -32,6 +32,14 @@ use super::function::FunctionContext;
 /// compiler phase rejects the source.
 pub fn analyze(source: &str) -> Result<hir::Module, Diagnostics> {
     let syntax = parse(source)?;
+    if let Some(import) = syntax.imports.first() {
+        return Err(vec![Diagnostic::new(
+            Stage::Semantic,
+            "S0001",
+            "imports require the self-hosted driver",
+            import.span,
+        )]);
+    }
     if let Some(ty) = syntax.types.first() {
         return Err(vec![Diagnostic::new(
             Stage::Semantic,

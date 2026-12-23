@@ -42,7 +42,12 @@ fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
         if z_same name, "zop-arm64"
             front = "--driver"
             back = "--runtime"
-        status = rt_tool z_join(tools, "zopc"), front, source, hir
+        status = 0
+        if z_same front, "--emit-hir"
+            status = rt_translate tools, stage, inputs, rt_contents(source), front, hir
+            rt_clean_inputs stage
+        else
+            status = rt_tool z_join(tools, "zopc"), front, source, hir
         if status != 0
             return status
         status = rt_tool z_join(tools, "zop-as"), back, hir, assembly
@@ -125,8 +130,9 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
         rt_die "cannot create stage directories"
     rt_save z_join(base, "runtime.zop"), runtime
     rt_save z_join(base, "zopc.zop"), compiler
-    rt_save z_join(base, "zop-as.zop"), z_join(tape, emitter)
-    rt_save z_join(base, "zopi.zop"), z_join(tape, interpreter)
+    rt_save z_join(base, "tape.zop"), tape
+    rt_save z_join(base, "zop-as.zop"), emitter
+    rt_save z_join(base, "zopi.zop"), interpreter
     rt_save z_join(base, "zop-arm64.zop"), z_join(runtime, z_join(driver, build))
     # A change to lowering can intentionally change the first translation.
     # Compare only the two generations produced by the new compiler.
@@ -145,6 +151,7 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
         rt_clean_unit z_join(first, name)
         rt_clean_unit z_join(second, name)
         i = i + 1
+    unlink rt_cstr(z_join(base, "tape.zop"))
     if rmdir(rt_cstr(seed)) != 0 or rmdir(rt_cstr(first)) != 0 or rmdir(rt_cstr(second)) != 0 or rmdir(tmp) != 0
         rt_die "cannot clean bootstrap workspace"
     return status

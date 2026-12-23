@@ -234,7 +234,49 @@ fn check_types(zop: &Path, dir: &Path) {
     }
 }
 
+fn check_modules(driver: &Path, dir: &Path) {
+    let entry = dir.join("import test.zop");
+    fs::write(
+        dir.join("a.zop"),
+        "fn helper x: i64 -> i64\n    x + 1\nfn inc x: i64 -> i64\n    helper x",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("b.zop"),
+        "fn helper x: i64 -> i64\n    x * 2\nfn twice x: i64 -> i64\n    helper x\n",
+    )
+    .unwrap();
+    fs::write(dir.join("ambient.zop"), "fn leak\n    write \"unbound\"\n").unwrap();
+    let program = "from a import inc\nfrom b import twice\nfn main io: Io -> i64\n    write io, number(twice(inc(20)))\n    0\n";
+    fs::write(&entry, program).unwrap();
+    assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"42");
+    assert_eq!(
+        run(Command::new(driver).args(["shadow", "examples/imports/main.zop"])).stdout,
+        b"hello, Zop!\n"
+    );
+    for (replace, with, diagnostic) in [
+        ("twice(inc(20))", "helper(1)", "unknown name"),
+        ("import inc", "import inc, inc", "duplicate imported name"),
+        ("import inc", "import absent", "unknown import"),
+        ("from a", "from ../a", "expected identifier"),
+        ("from a", "from missing", "cannot open module"),
+        ("from a import inc", "from ambient import leak", "expected Io"),
+        ("inc(20)", "inc(true)", "expected i64"),
+    ] {
+        fs::write(&entry, program.replace(replace, with)).unwrap();
+        let output = Command::new(driver).arg("emit-hir").arg(&entry).output().unwrap();
+        assert!(!output.status.success() && output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(diagnostic), "{output:?}");
+    }
+
+    // A cleanup call at the end of an arm used to return from the driver
+    // before the next stage ran. Only a final if can yield the result.
+    fs::write(&entry, "fn marker -> i64\n    7\nfn main -> i64\n    if true\n        marker()\n    write \"continued\"\n    if false\n        1\n    else\n        0\n").unwrap();
+    assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"continued");
+}
+
 fn check_shadow(zop: &Path, dir: &Path) {
+    check_modules(zop, dir);
     assert_eq!(
         run(Command::new(zop).args(["shadow", "examples/hello.zop"])).stdout,
         b"hello, Zop!\n"

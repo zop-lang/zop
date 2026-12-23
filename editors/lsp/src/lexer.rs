@@ -21,6 +21,7 @@ pub(crate) use layout::lex;
 pub(crate) use token::{Token, TokenKind};
 
 pub(crate) const ROLES: &[Role] = &[
+    Role::NAMESPACE,
     Role::KEYWORD,
     Role::TYPE,
     Role::FUNCTION,
@@ -78,7 +79,7 @@ pub(crate) fn highlights(text: &str) -> Vec<Highlight> {
                 Err(()) => return None,
                 Ok(R::Integer | R::Float) => Role::NUMBER,
                 Ok(R::Identifier) => match &text[range.clone()] {
-                    "type" | "case" | "distinct" => Role::KEYWORD,
+                    "type" | "case" | "distinct" | "from" | "import" => Role::KEYWORD,
                     _ => Role::VARIABLE,
                 },
                 Ok(

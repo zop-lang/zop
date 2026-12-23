@@ -126,9 +126,58 @@ fn rt_shadow program: str, work: str, expected: i64 -> i64
     rt_diagnostic z_join(", native ", z_join(z_number(status), ")\n"))
     return 1
 
-fn rt_compile tools: str, work: str, mode: str, source: str, destination: str -> i64
+fn rt_frame source: str -> str
+    length = z_join z_number(z_size(source)), "\n"
+    return z_join length, z_join(source, "\n")
+
+fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: str -> i64
+    # Resolve the compiler's identifier list against the entry directory.
+    # Every backend sees the same captured source, including in shadow mode.
+    compiler = z_join tools, "zopc"
+    source = z_join work, "/input"
+    manifest = z_join work, "/imports"
+    rt_save source, text
+    status = rt_tool compiler, "--imports", source, manifest
+    if status != 0
+        return status
+    names = rt_contents manifest
+    flag = "--emit-hir"
+    if z_same mode, "emit-mlir"
+        flag = ""
+    if z_size(names) > 0
+        files = rt_frame text
+        i = 0
+        while i < z_size(names)
+            start = i
+            while z_byte(names, i) != 10
+                i = i + 1
+            path = z_join root, z_join(z_slice(names, start, i), ".zop")
+            # Darwin O_NOFOLLOW | O_NONBLOCK prevents following a sibling
+            # symlink or blocking on an unopened pipe.
+            fd = open rt_cstr(path), 260
+            if fd < 0 or fd >= 2147483648
+                rt_diagnostic z_join("cannot open module ", z_join(path, "\n"))
+                return 1
+            body = rt_read fd, z_join("cannot read ", path)
+            if close(fd) != 0
+                rt_die "cannot close module"
+            files = z_join files, rt_frame(body)
+            i = i + 1
+        rt_save source, files
+        flag = "--bundle-hir"
+        if z_same mode, "emit-mlir"
+            flag = "--bundle-mlir"
+    return rt_tool compiler, flag, source, output
+
+fn rt_clean_inputs work: str
+    unlink rt_cstr(z_join(work, "/input"))
+    unlink rt_cstr(z_join(work, "/imports"))
+
+fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destination: str -> i64
+    if z_same(mode, "emit-hir") or z_same(mode, "emit-mlir")
+        return rt_translate tools, work, root, text, mode, ""
     hir = z_join work, "/program.hir"
-    status = rt_tool z_join(tools, "zopc"), "--emit-hir", source, hir
+    status = rt_translate tools, work, root, text, mode, hir
     if status != 0
         return status
     interpreter = rt_command z_join(tools, "zopi")
@@ -193,15 +242,13 @@ fn rt_driver -> i64
     if z_size(source) == 0
         rt_die "empty source path"
     tools = rt_tools()
-    if z_same mode, "emit-hir"
-        return rt_tool z_join(tools, "zopc"), "--emit-hir", source, ""
-    if z_same mode, "emit-mlir"
-        return rt_tool z_join(tools, "zopc"), "", source, ""
+    text = rt_contents source
     template = rt_cstr z_join(parent, ".zop.XXXXXX")
     if mkdtemp(template) == 0
         rt_die z_join("cannot create temporary directory under ", parent)
     work = z_literal template
-    status = rt_compile tools, work, mode, source, destination
+    status = rt_compile tools, work, mode, rt_directory(source), text, destination
+    rt_clean_inputs work
     unlink rt_cstr(z_join(work, "/program.hir"))
     unlink rt_cstr(z_join(work, "/program.s"))
     unlink rt_cstr(z_join(work, "/program"))

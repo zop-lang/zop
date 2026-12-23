@@ -22,9 +22,8 @@ trap 'rm -rf "$work"' EXIT
 
 case "$2" in
     --seed)
-        cat "$root/tape.zop" "$root/arm64.zop" > "$work/zop-as.zop"
         "$3/zop" build "$root/compiler.zop" -o "$work/zopc"
-        "$3/zop" build "$work/zop-as.zop" -o "$work/zop-as"
+        "$3/zop" build "$root/arm64.zop" -o "$work/zop-as"
         ;;
     --from)
         # The two-tool seed may predate --driver. Teach it the new mode
