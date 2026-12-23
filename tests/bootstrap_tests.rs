@@ -235,6 +235,23 @@ fn check_types(zop: &Path, dir: &Path) {
 }
 
 fn check_shadow(zop: &Path, dir: &Path) {
+    assert_eq!(
+        run(Command::new(zop).args(["shadow", "examples/hello.zop"])).stdout,
+        b"hello, Zop!\n"
+    );
+    let invalid = dir.join("invalid-io.zop");
+    for (body, diagnostic) in [
+        ("write \"unbound\"", "expected Io"),
+        ("write 0, \"forged\"", "expected Io"),
+        ("main io", "only process entry"),
+        ("option 0", "expected Io"),
+    ] {
+        fs::write(&invalid, format!("fn main io: Io -> i64\n    {body}\n    0\n")).unwrap();
+        let failed = Command::new(zop).arg("emit-hir").arg(&invalid).output().unwrap();
+        assert_eq!(failed.status.code(), Some(1));
+        assert!(failed.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&failed.stderr).contains(diagnostic), "{failed:?}");
+    }
     let source = dir.join("lazy.zop");
     fs::write(
         &source,

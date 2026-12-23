@@ -180,7 +180,7 @@ fn reserved name: str -> bool
         return true
     if same(name, "try") or same(name, "to") or same(name, "catch") or same(name, "fail") or same(name, "fails") or same(name, "with")
         return true
-    return same(name, "i64") or same(name, "str") or same(name, "bool") or same(name, "Cell") or same(name, "Map")
+    return same(name, "i64") or same(name, "str") or same(name, "bool") or same(name, "Cell") or same(name, "Map") or same(name, "Io")
 
 fn identifier s: str, p: Cell -> str
     if not letter(at(s, get(p))) or reserved(peek(s, p))
@@ -300,6 +300,8 @@ fn kind s: str, p: Cell, env: Map -> str
         return "b"
     if same name, "Cell"
         return "c"
+    if same name, "Io"
+        return "o"
     if same name, "Map"
         return "m"
     if size(lookup(env, join("type:", name))) > 0
@@ -316,6 +318,8 @@ fn typename t: str -> str
         return "bool"
     if same t, "c"
         return "Cell"
+    if same t, "o"
+        return "Io"
     if same t, "m"
         return "Map"
     if at(t, 0) == 64
@@ -467,7 +471,18 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
     params = ""
     i = 1
     wanted = lookup env, argument(name, i)
-    if not parens and size(wanted) == 0
+    has_argument = parens
+    if same lookup(env, "io:entry"), "yes"
+        if same name, "z_main"
+            error "only process entry can supply Io", start
+        if same(name, "z_write") or same(name, "z_input") or same(name, "z_option") or same(name, "z_error")
+            # Check the capability before erasing it at the runtime ABI.
+            capability = expression s, p, env, 1, depth + 1
+            require capability.ty, "o", start
+            if size(wanted) > 0
+                expect s, p, ","
+            has_argument = true
+    if not has_argument and size(wanted) == 0
         error "expected () after function name", start
     while size(wanted) > 0
         if i > 1
@@ -914,6 +929,7 @@ fn function s: str, p: Cell, globals: Map, declare: bool
     params = ""
     init = ""
     bindings = ""
+    entry = same(name, "z_main") and same(lookup(globals, "io:entry"), "yes")
     count = 0
     while letter at(s, get(p))
         id = number get(p)
@@ -926,6 +942,8 @@ fn function s: str, p: Cell, globals: Map, declare: bool
         slot = join "%slot", id
         put env, param, slot
         put env, slot, t
+        if entry
+            arg = "%zero"
         init = cat init, join("    ", slot), " = memref.alloca() : memref<i64>\n"
         init = join init, cat("    memref.store ", arg, ", ")
         init = cat init, slot, "[] : memref<i64>\n"
@@ -959,8 +977,16 @@ fn function s: str, p: Cell, globals: Map, declare: bool
             next_line s, p
     else
         put env, "result", result
-        if hir()
-            event cat(cat("Function ", name, " "), result, bindings)
+        # Only the process entry materializes an Io value. The external
+        # main ABI still takes no arguments on either native backend.
+        if entry
+            params = ""
+            if hir()
+                event cat("Function ", name, " i")
+                event cat("Const", bindings, " o 0")
+        else
+            if hir()
+                event cat(cat("Function ", name, " "), result, bindings)
         mlir cat("  func.func @", name, "(")
         mlir cat(params, ") -> ", result_type(result))
         mlir " {\n"
@@ -1005,8 +1031,13 @@ fn main -> i64
         if size(lookup(globals, argument("main", 3))) > 0
             error "runtime main requires argc and argv", 0
     else
-        if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 1))) > 0
+        first = lookup globals, argument("z_main", 1)
+        if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 2))) > 0
             error "expected fn main -> i64", 0
+        if size(first) > 0
+            if not same first, "o"
+                error "expected fn main -> i64 or fn main io: Io -> i64", 0
+            put globals, "io:entry", "yes"
     program s, globals, false
     mlir "}\n"
     return 0

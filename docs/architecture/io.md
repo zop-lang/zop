@@ -207,3 +207,26 @@ silently turn buffered byte operations into virtual calls.
 - [Zig 0.15.1 Writer and Reader design](https://ziglang.org/download/0.15.1/release-notes.html#writergate)
 - [Zig 0.16.0 I/O as an Interface](https://ziglang.org/download/0.16.0/release-notes.html#io-as-an-interface)
 - [Zig's New Async I/O](https://andrewkelley.me/post/zig-new-async-io-text-version.html)
+
+## Experimental standard streams
+
+The self-hosted frontend accepts an entry capability for standard streams.
+
+```zop
+fn greet io: Io, name: str
+    write io, join("hello, ", name)
+
+fn main io: Io -> i64
+    greet io, "Zop"
+    0
+```
+
+With this entry signature, every call to `write`, `input`, `option` or
+`error` requires an `Io` first argument. Only process entry creates one.
+Helpers receive it explicitly. The frontend checks it before lowering the
+call to the existing stream ABI. This prototype has one process capability
+and no public filesystem or process API. The reference interpreter supports
+output. Use native execution for standard input.
+
+Older bootstrap programs still use `fn main -> i64` and implicit streams.
+The new signature is an opt-in check while those programs migrate.
