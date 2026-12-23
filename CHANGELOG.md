@@ -6,6 +6,10 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Report matching arithmetic failures and operator offsets in the Zop
+  interpreter, Apple Silicon and MLIR executables. Shadow mode checks
+  failure diagnostics as well as successful output.
+
 - Select functions from sibling modules with `from greetings import greet`.
   Pass `Io` from the entry point to check standard stream access.
 - Only a final conditional can supply a function's implicit return value.

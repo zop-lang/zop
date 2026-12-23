@@ -71,3 +71,11 @@ fn string_value s: str -> str
         i = i + 1
 
     return value
+
+# Checked arithmetic destinations are %t followed by the operator byte.
+# Both HIR consumers use the same position, including for unary minus.
+fn source_offset dest: str -> i64
+    if size(dest) < 3 or not same(slice(dest, 0, 2), "%t")
+        error "expected an arithmetic source position", 0
+
+    return decimal slice(dest, 2, size(dest))

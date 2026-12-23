@@ -315,6 +315,7 @@ fn builtins -> Map
     builtin env, "z_input", "s"
     builtin env, "z_write", "vs"
     builtin env, "z_error", "vsi"
+    builtin env, "z_arithmetic_trap", "vib"
 
     builtin env, "z_number", "si"
     builtin env, "z_size", "is"
@@ -542,7 +543,7 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
         if same name, "z_main"
             error "only process entry can supply Io", start
 
-        if same(name, "z_write") or same(name, "z_input") or same(name, "z_option") or same(name, "z_error")
+        if same(name, "z_write") or same(name, "z_input") or same(name, "z_option") or same(name, "z_error") or same(name, "z_arithmetic_trap")
             # Check the capability before erasing it at the runtime ABI.
             capability = expression s, p, env, 1, depth + 1
             require capability.ty, "o", start
@@ -784,7 +785,7 @@ fn atom s: str, p: Cell, env: Map, depth: i64 -> Value
             event cat("CheckedNegate ", register(value), join(" ", register(operand)))
             return value
 
-        return temporary start, "i", cat("arith.subi %zero, ", register(operand), " {zop.checked} : i64")
+        return temporary start, "i", cat("arith.subi %zero, ", register(operand), checked_suffix(start))
 
     if not letter(c) or reserved(token)
         error "expected expression", start
@@ -820,6 +821,9 @@ fn predicate op: BinaryOp -> str
     error "unknown comparison", 0
     return ""
 
+fn checked_suffix pos: i64 -> str
+    return cat " {zop.checked, zop.offset = ", number(pos), " : i64} : i64"
+
 fn comparison pos: i64, op: BinaryOp, left: str, right: str -> str
     name = join "%cmp", number(pos)
     pred = cat "arith.cmpi ", predicate(op), ","
@@ -836,12 +840,12 @@ fn division pos: i64, op: BinaryOp, a: str, b: str -> str
     rhs = join "%rhs", id
 
     define nz, cat("arith.cmpi ne, ", b, ", %zero : i64")
-    emit cat("cf.assert ", nz, ", \"division by zero\"")
+    emit cat("cf.assert ", nz, cat(", \"division by zero\" {zop.zero, zop.offset = ", id, " : i64}"))
 
     define lhs, cat("arith.cmpi ne, ", a, ", %min : i64")
     define rhs, cat("arith.cmpi ne, ", b, ", %neg : i64")
     define ok, join(binary("arith.ori", lhs, rhs), " : i1")
-    emit cat("cf.assert ", ok, ", \"integer overflow\"")
+    emit cat("cf.assert ", ok, cat(", \"integer overflow\" {zop.offset = ", id, " : i64}"))
 
     quotient = join binary("arith.floordivsi", a, b), " : i64"
     if op == BinaryOp.FloorDivide
@@ -904,7 +908,7 @@ fn lower_binary node: Binary -> Value
                 instruction = "arith.addi"
             if op == BinaryOp.CheckedSubtract
                 instruction = "arith.subi"
-            define register(node.result), join(binary(instruction, a, b), " {zop.checked} : i64")
+            define register(node.result), join(binary(instruction, a, b), checked_suffix(pos))
         else
             define register(node.result), comparison(pos, op, a, b)
 

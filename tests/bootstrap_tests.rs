@@ -275,7 +275,45 @@ fn check_modules(driver: &Path, dir: &Path) {
     assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"continued");
 }
 
+fn check_arithmetic_failures(zop: &Path, dir: &Path) {
+    let source = dir.join("arithmetic.zop");
+    for (expression, op, category) in [
+        ("9223372036854775807 + 1", "+", "IntegerOverflow"),
+        ("-9223372036854775808 - 1", "-", "IntegerOverflow"),
+        ("-(-9223372036854775808)", "-(", "IntegerOverflow"),
+        ("3037000500 * 3037000500", "*", "IntegerOverflow"),
+        ("-9223372036854775808 * -1", "*", "IntegerOverflow"),
+        ("1 // 0", "//", "DivideByZero"),
+        ("2 % 0", "%", "DivideByZero"),
+        ("-9223372036854775808 // -1", "//", "IntegerOverflow"),
+        ("-9223372036854775808 % -1", "%", "IntegerOverflow"),
+    ] {
+        let text = format!(
+            "fn main -> i64\n    write \"hidden\"\n\n    write number({expression})\n    0\n"
+        );
+        let pos = text.rfind(op).unwrap();
+        let expected = format!("zop: {category} at byte {pos}\n");
+        fs::write(&source, text).unwrap();
+        for mode in ["interpret", "run", "shadow"] {
+            let result = Command::new(zop).arg(mode).arg(&source).output().unwrap();
+            assert_eq!(result.status.code(), Some(101), "{mode}: {expression}: {result:?}");
+            assert_eq!(result.stderr, expected.as_bytes(), "{mode}: {expression}");
+            assert!(result.stdout.is_empty(), "{mode}: {expression}");
+        }
+    }
+
+    // The signed minimum is a valid negative product. Status 101 alone
+    // is also an ordinary user exit, distinct from a diagnostic.
+    fs::write(&source, "fn main -> i64\n    write number(-4611686018427387904 * 2)\n\n    101\n")
+        .unwrap();
+    assert_eq!(
+        run(Command::new(zop).arg("shadow").arg(&source)).stdout,
+        i64::MIN.to_string().as_bytes()
+    );
+}
+
 fn check_shadow(zop: &Path, dir: &Path) {
+    check_arithmetic_failures(zop, dir);
     check_modules(zop, dir);
     assert_eq!(
         run(Command::new(zop).args(["shadow", "examples/hello.zop"])).stdout,
@@ -326,6 +364,16 @@ fn check_disagreement(zop: &Path, dir: &Path) {
     fs::write(&wrong, "fn main -> i64\n    write(\"wrong\")\n    return 0\n").unwrap();
     run(Command::new(zop).arg("build").arg(&wrong).arg("-o").arg(&interpreter));
     let shadow = Command::new(zop).args(["shadow", "examples/fibonacci.zop"]).output().unwrap();
+    assert_eq!(shadow.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&shadow.stderr).contains("shadow mismatch"));
+    assert!(shadow.stdout.is_empty());
+
+    // A matching status is insufficient when the interpreter reports
+    // a different arithmetic failure from native code.
+    fs::write(&wrong, "fn main -> i64\n    1 // 0\n").unwrap();
+    run(Command::new(zop).arg("build").arg(&wrong).arg("-o").arg(&interpreter));
+    fs::write(&wrong, "fn main -> i64\n    9223372036854775807 + 1\n").unwrap();
+    let shadow = Command::new(zop).arg("shadow").arg(&wrong).output().unwrap();
     assert_eq!(shadow.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&shadow.stderr).contains("shadow mismatch"));
     assert!(shadow.stdout.is_empty());

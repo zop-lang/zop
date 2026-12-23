@@ -29,6 +29,12 @@ _Noreturn void z_error(z_str message, z_i64 offset) {
     exit(1);
 }
 
+_Noreturn void z_arithmetic_trap(z_i64 offset, z_bool zero) {
+    fprintf(stderr, "zop: %s at byte %" PRId64 "\n",
+            zero ? "DivideByZero" : "IntegerOverflow", offset);
+    exit(101);
+}
+
 // Borrowed slices and map keys stay valid until the process exits.
 static void *allocate(size_t size) {
     static unsigned char *next;

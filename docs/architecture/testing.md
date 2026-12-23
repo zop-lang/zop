@@ -72,10 +72,17 @@ only on agreement. Run them on deterministic fixtures. The reference path suppor
 loops, recursion, records, distinct words, case tags, string literals, `write`, `number`, `size`, `same` and
 `join`. Its limits are one million instructions and 128 nested calls.
 
-A mismatch, a diagnostic, a missing tool or a reference status of 128 or
-higher fails the comparison. The reference path cannot certify trap
-equivalence, arbitrary I/O, cells, maps or compiler self-builds. Normal `run` and `build` always use native
-code. A failed build never retries with the interpreter.
+For self-hosted programs, signed overflow and division by zero report
+`IntegerOverflow` or `DivideByZero` at the operator's byte offset. Both
+drivers compare the diagnostic, exit status and standard output. An agreed
+trap prints the diagnostic once and exits with status 101. An ordinary
+return of 101 without a diagnostic is still a successful comparison.
+The freestanding Rust JIT and object APIs keep their hardware traps.
+
+A disagreement, missing tool, unsupported reference operation or exhausted
+budget fails the comparison. The interpreter cannot yet certify arbitrary
+I/O, cells, maps or compiler self-builds. Normal `run` and `build` always
+use native code.
 
 ### Criteria for replacing a backend
 

@@ -111,8 +111,11 @@ The LLVM dialect describes constant byte strings and their addresses.
 Cranelift places those bytes in the object and resolves the addresses.
 
 The internal `zop.checked` attribute selects trapping addition,
-subtraction and multiplication. Keep it intact when passing the emitted
-module to `zop-codegen`. Generic optimization passes can lose this
+subtraction and multiplication. The `zop.offset` attribute on checked
+operations and assertions records the source byte. A `zop.zero` assertion
+guards the divisor. Keep these attributes intact when passing the emitted
+module to `zop-codegen`. Rebuild the MLIR seed once when upgrading the
+code generator and runtime together. Generic optimization passes can lose this
 information. The code generator accepts the bootstrap emitter's subset,
 with no promise of support for arbitrary third-party MLIR.
 

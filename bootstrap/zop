@@ -58,9 +58,9 @@ if [[ $1 == interpret ]]; then
 fi
 if [[ $1 == shadow ]]; then
     reference=0
-    "$dir/zopi" < "$tmp/program.hir" > "$tmp/reference" 2> "$tmp/errors" || reference=$?
-    if [[ -s $tmp/errors || $reference -ge 128 ]]; then
-        cat "$tmp/errors" >&2
+    "$dir/zopi" < "$tmp/program.hir" > "$tmp/reference" 2> "$tmp/reference.err" || reference=$?
+    if [[ $reference -ge 128 || ($reference -ne 101 && -s $tmp/reference.err) ]]; then
+        cat "$tmp/reference.err" >&2
         echo "reference execution failed (status $reference)" >&2
         exit 1
     fi
@@ -75,10 +75,15 @@ case "$1" in
     shadow)
         native=0
         (ulimit -t 10; exec "$tmp/program") < /dev/null > "$tmp/native" 2> "$tmp/errors" || native=$?
-        if [[ -s $tmp/errors || $native -ne $reference ]] || ! cmp -s "$tmp/reference" "$tmp/native"; then
+        if [[ $native -ne $reference ]] || ! cmp -s "$tmp/reference" "$tmp/native" ||
+            ! cmp -s "$tmp/reference.err" "$tmp/errors"; then
             cat "$tmp/errors" >&2
             echo "shadow mismatch (reference $reference, native $native)" >&2
             exit 1
+        fi
+        if [[ -s $tmp/errors ]]; then
+            cat "$tmp/errors" >&2
+            exit "$native"
         fi
         cat "$tmp/native"
         ;;
