@@ -27,6 +27,19 @@ The semantic oracle, tensor corpus, ownership checker, effect system, and
 graphics processing unit (GPU) execution suite below are release gates. They
 are not implemented yet.
 
+## Native differential tests
+
+Run `cargo test --locked --test scalar_differential` with `clang` and
+`clang++` on the path. Rust evaluates each case and checks the JIT result.
+C17 and C++20 callers each link the emitted object, evaluate the expression
+themselves, and compare both answers with Rust.
+
+The corpus covers every pair of signed bytes, plus 16-bit endpoints and
+separate full-width call cases. Each intermediate must fit in `i64`. Remainder
+uses a nonnegative dividend and a positive divisor. Overflow traps, floor
+division, and mixed-sign modulo require Zop's own [numeric rules](numerics.md)
+as the reference.
+
 ## Semantic oracle
 
 A planned small interpreter will define the behavior of restricted MLIR
