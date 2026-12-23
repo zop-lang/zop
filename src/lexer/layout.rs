@@ -1,4 +1,4 @@
-// Copyright (c) 2024 Windsor Nguyen.
+// Copyright (c) 2024-2026 Windsor Nguyen.
 // SPDX-License-Identifier: Apache-2.0
 
 //! Logical newlines and indentation tokens layered over raw lexing.

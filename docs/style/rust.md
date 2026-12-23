@@ -10,7 +10,7 @@ Every Rust source and test file starts with the repository copyright and SPDX
 license identifier, then a module or crate document:
 
 ```rust
-// Copyright (c) 2024 Windsor Nguyen.
+// Copyright (c) 2024-2026 Windsor Nguyen.
 // SPDX-License-Identifier: Apache-2.0
 
 //! Typed high-level intermediate representation for target-independent checks.
@@ -19,7 +19,8 @@ license identifier, then a module or crate document:
 //! interpreter consume it.
 ```
 
-The copyright holder and year match [`LICENSE`](../../LICENSE). Git history
+Use the project year range in [`NOTICE`](../../NOTICE) for existing files.
+Use the creation year for new files and preserve third-party notices. Git history
 records detailed authorship. Do not add per-function `@author` tags or replace
 the legal header with generated contributor lists.
 

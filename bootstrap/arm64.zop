@@ -1,4 +1,4 @@
-# Copyright (c) 2024 Windsor Nguyen.
+# Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
 # Darwin arm64 backend for the checked instruction stream.
@@ -233,10 +233,15 @@ fn function s: str, p: Cell
         set p, get(p) + 1
         last = get p
     emit ".p2align 2"
-    emit join(".globl _", name)
+    # Runtime internals must not interpose on system library symbols.
+    if size(name) < 3 or not same(slice(name, 0, 3), "rt_")
+        emit join(".globl _", name)
     emit join("_", join(name, ":"))
     emit "    stp x29, x30, [sp, #-16]!"
     emit "    mov x29, sp"
+    if same name, "main"
+        # Darwin passes argc as a 32-bit int.
+        emit "    uxtw x0, w0"
     bytes = ((get(frame.count) + 1) // 2) * 16
     # Probe each 4 KiB step before spilling. A single large subtraction
     # could jump over the thread's guard page.
@@ -258,10 +263,43 @@ fn function s: str, p: Cell
             error "trailing HIR operands", get(p)
         set p, get(p) + 1
 
+# Private leaf operations for runtime.zop. The six process-local words
+# hold the arena cursor, remaining bytes, output pointer, size, limit and option.
+fn runtime_operations
+    emit ".zerofill __DATA,__bss,Lstate,48,3"
+    emit "_rt_state:"
+    emit "    adrp x0, Lstate@PAGE"
+    emit "    add x0, x0, Lstate@PAGEOFF"
+    emit "    ret"
+    emit "_rt_word:"
+    emit "    ldr x0, [x0]"
+    emit "    ret"
+    emit "_rt_store:"
+    emit "    str x1, [x0]"
+    emit "    ret"
+    emit "_rt_byte:"
+    emit "    ldrb w0, [x0]"
+    emit "    ret"
+    emit "_rt_store_byte:"
+    emit "    strb w1, [x0]"
+    emit "    ret"
+    emit "_rt_pointer:"
+    emit "_rt_string:"
+    emit "    ret"
+    emit "_rt_errno:"
+    emit "    stp x29, x30, [sp, #-16]!"
+    emit "    mov x29, sp"
+    emit "    bl ___error"
+    emit "    ldr w0, [x0]"
+    emit "    ldp x29, x30, [sp], #16"
+    emit "    ret"
+
 fn main -> i64
     s = input()
     p = cell 0
     emit ".text"
+    if same option(), "--runtime"
+        runtime_operations()
     while get(p) < size(s)
         function s, p
     emit "Ltrap:"

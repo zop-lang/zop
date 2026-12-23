@@ -64,8 +64,8 @@ executables before installing the compiler. The [bootstrap guide](docs/architect
 describes the supported subset and the remaining production gates.
 
 On Apple Silicon, the [experimental ARM64 backend](docs/architecture/self-hosting.md#self-hosted-arm64-backend)
-can rebuild the frontend, interpreter and code generator without the Rust
-compiler or the MLIR and Cranelift backend.
+can rebuild the frontend, interpreter, code generator and runtime from Zop
+source using two previous Zop executables and the system assembler and linker.
 
 ## Architecture
 
