@@ -27,5 +27,8 @@ and same-file definitions for functions, types, cases, parameters and
 locals. The shared lexer treats `//` as a single operator. The server performs no
 arithmetic or type checking.
 
-The compiler remains the authority on program validity. Cross-file
-navigation, completion, formatting and rename are still planned.
+When both sibling files are open, hover and definition follow the imported
+name to its declaration in the current buffer version. For an unopened
+module the import is the local binding. The server never scans the disk.
+The compiler remains the authority on program validity. Completion,
+formatting and rename are still planned.

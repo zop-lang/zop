@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
-from tape import end, word, line, decimal, string_value
+from tape import end, word, line, decimal, string_value, source_offset
 
 # Reference execution of the compiler's checked scalar tape. Functions and
 # labels are indexed once. Each call gets its own local and register values.
@@ -19,11 +19,11 @@ fn truth b: bool -> str
 
 # Long division keeps both magnitudes negative so MIN is representable.
 # The oracle never calls the two operations under test.
-fn divide op: str, x: i64, y: i64 -> i64
+fn divide op: str, x: i64, y: i64, dest: str -> i64
     if y == 0
-        error "DivideByZero", 0
+        arithmetic_trap source_offset(dest), true
     if x == -9223372036854775808 and y == -1
-        error "IntegerOverflow", 0
+        arithmetic_trap source_offset(dest), false
 
     a = x
     b = y
@@ -57,15 +57,50 @@ fn divide op: str, x: i64, y: i64 -> i64
         return a
     return -a
 
-fn binary op: str, x: i64, y: i64 -> str
+# Compare against representable bounds before doing arithmetic in the
+# interpreter. A host trap here would report the interpreter's own source.
+fn product_overflows x: i64, y: i64, dest: str -> bool
+    if x == 0 or y == 0 or x == 1 or y == 1
+        return false
+    if x == -9223372036854775808 or y == -9223372036854775808
+        return true
+    if x == -1 or y == -1
+        return false
+
+    negative = (x < 0) != (y < 0)
+    if x < 0
+        x = -x
+    if y < 0
+        y = -y
+
+    # All small products fit. For larger operands, the independent long
+    # division above gives the exact bound, including a product of MIN.
+    if x <= 2147483648 and y <= 2147483648
+        return false
+
+    if negative
+        return x > divide("FloorDivide", -9223372036854775808, -y, dest)
+
+    return x > divide("FloorDivide", 9223372036854775807, y, dest)
+
+fn binary op: str, x: i64, y: i64, dest: str -> str
     if same op, "CheckedAdd"
+        if (y > 0 and x > 9223372036854775807 - y) or (y < 0 and x < -9223372036854775808 - y)
+            arithmetic_trap source_offset(dest), false
         return number x + y
+
     if same op, "CheckedSubtract"
+        if (y < 0 and x > 9223372036854775807 + y) or (y > 0 and x < -9223372036854775808 + y)
+            arithmetic_trap source_offset(dest), false
         return number x - y
+
     if same op, "CheckedMultiply"
+        if product_overflows x, y, dest
+            arithmetic_trap source_offset(dest), false
         return number x * y
+
     if same(op, "FloorDivide") or same(op, "FloorModulo")
-        return number divide(op, x, y)
+        return number divide(op, x, y, dest)
 
     if same op, "Equal"
         return truth x == y
@@ -111,6 +146,51 @@ fn dispatch program: Program, name: str, args: Map, depth: i64 -> str
         return truth same(lookup(args, "0"), lookup(args, "1"))
     if same name, "z_join"
         return join lookup(args, "0"), lookup(args, "1")
+
+    if same name, "z_byte"
+        return number byte(lookup(args, "0"), decimal(lookup(args, "1")))
+    if same name, "z_slice"
+        return slice lookup(args, "0"), decimal(lookup(args, "1")), decimal(lookup(args, "2"))
+
+    # The decreasing instruction budget gives each allocation a unique
+    # identity, including repeated calls from the same loop or function.
+    if same name, "z_cell"
+        handle = join "c", number(get(program.budget))
+        put program.records, handle, lookup(args, "0")
+
+        return handle
+
+    if same name, "z_get"
+        return lookup program.records, lookup(args, "0")
+    if same name, "z_set"
+        put program.records, lookup(args, "0"), lookup(args, "1")
+        return ""
+
+    if same name, "z_table"
+        return join "m", number(get(program.budget))
+    if same name, "z_scope"
+        handle = join "m", number(get(program.budget))
+        put program.records, handle, lookup(args, "0")
+
+        return handle
+
+    if same name, "z_put"
+        # An empty string still shadows a binding in the parent.
+        key = join lookup(args, "0"), join(":", lookup(args, "1"))
+        put program.records, key, join(":", lookup(args, "2"))
+        return ""
+
+    if same name, "z_lookup"
+        current = lookup args, "0"
+        key = join ":", lookup(args, "1")
+        while size(current) > 0
+            value = lookup program.records, join(current, key)
+            if size(value) > 0
+                return slice value, 1, size(value)
+
+            current = lookup program.records, current
+
+        return ""
 
     if size(lookup(program.labels, name)) == 0
         error join("unsupported HIR call ", name), 0
@@ -174,6 +254,8 @@ fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
         if same op, "Not"
             put frame, dest, truth(n == 0)
         else
+            if n == -9223372036854775808
+                arithmetic_trap source_offset(dest), false
             put frame, dest, number(-n)
         return
 
@@ -213,7 +295,7 @@ fn assign program: Program, frame: Map, p: Cell, op: str, dest: str, depth: i64
 
     x = decimal lookup(frame, a)
     y = decimal lookup(frame, word(s, p))
-    put frame, dest, binary(op, x, y)
+    put frame, dest, binary(op, x, y, dest)
 
 fn main -> i64
     code = input()

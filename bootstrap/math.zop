@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+fn min a: i64, b: i64 -> i64
+    if a < b
+        a
+    else
+        b
+
+fn max a: i64, b: i64 -> i64
+    if a > b
+        a
+    else
+        b

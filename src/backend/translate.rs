@@ -275,10 +275,10 @@ impl Locals {
                 b.inst_results(call)[0]
             }
             "cf.br" | "cf.cond_br" | "cf.assert" | "func.return" => {
-                return self.control(b, op, kind);
+                return self.control(module, b, op, kind);
             }
             _ if kind.starts_with("arith.") && op.operand_count() == 2 => {
-                arithmetic(b, op, kind, value(0)?, value(1)?)?
+                arithmetic(module, b, op, kind, value(0)?, value(1)?)?
             }
             _ => return Err(backend_error("B0001", format!("unsupported MLIR operation {kind}"))),
         };
@@ -286,8 +286,9 @@ impl Locals {
         Ok(())
     }
 
-    fn control(
+    fn control<M: Module>(
         &self,
+        module: &mut M,
         b: &mut FunctionBuilder<'_>,
         op: OperationRef<'_, '_>,
         kind: &str,
@@ -306,7 +307,15 @@ impl Locals {
                 );
             }
             "cf.assert" => {
-                b.ins().trapz(self.value(op, 0)?, TrapCode::INTEGER_OVERFLOW);
+                let valid = self.value(op, 0)?;
+                if op.has_attribute("zop.offset") {
+                    let failed = b.ins().icmp_imm_s(IntCC::Equal, valid, 0);
+                    arithmetic_trap(module, b, op, failed)?;
+                } else {
+                    // Freestanding stage-zero JIT and object functions do
+                    // not link the process runtime.
+                    b.ins().trapz(valid, TrapCode::INTEGER_OVERFLOW);
+                }
             }
             "func.return" => {
                 let results = (0..op.operand_count())
@@ -326,7 +335,42 @@ fn integer(op: OperationRef<'_, '_>, key: &str) -> BackendResult<i64> {
         .signed_value())
 }
 
-fn arithmetic(
+// Emit a cold edge only for self-hosted programs with the process ABI.
+// Materialize the operator's source offset only on the failing edge.
+fn arithmetic_trap<M: Module>(
+    module: &mut M,
+    b: &mut FunctionBuilder<'_>,
+    op: OperationRef<'_, '_>,
+    failed: ir::Value,
+) -> BackendResult<()> {
+    let offset = integer(op, "zop.offset")?;
+    if offset < 0 {
+        return Err(invalid("negative arithmetic source offset"));
+    }
+    let Some(FuncOrDataId::Func(id)) = module.get_name("z_arithmetic_trap") else {
+        return Err(invalid("missing arithmetic trap runtime"));
+    };
+    let signature = &module.declarations().get_function_decl(id).signature;
+    if signature.params.len() != 2 || !signature.returns.is_empty() {
+        return Err(invalid("invalid arithmetic trap signature"));
+    }
+
+    let trap = b.create_block();
+    let next = b.create_block();
+    b.set_cold_block(trap);
+    b.ins().brif(failed, trap, &[], next, &[]);
+    b.switch_to_block(trap);
+    let position = b.ins().iconst(types::I64, offset);
+    let zero = b.ins().iconst(types::I64, i64::from(op.has_attribute("zop.zero")));
+    let handler = module.declare_func_in_func(id, b.func);
+    b.ins().call(handler, &[position, zero]);
+    b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+    b.switch_to_block(next);
+    Ok(())
+}
+
+fn arithmetic<M: Module>(
+    module: &mut M,
     b: &mut FunctionBuilder<'_>,
     op: OperationRef<'_, '_>,
     kind: &str,
@@ -343,7 +387,7 @@ fn arithmetic(
             "arith.muli" => b.ins().smul_overflow(x, y),
             _ => return Err(invalid("unsupported checked operation")),
         };
-        b.ins().trapnz(overflow, TrapCode::INTEGER_OVERFLOW);
+        arithmetic_trap(module, b, op, overflow)?;
         return Ok(value);
     }
     Ok(match kind {

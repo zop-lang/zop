@@ -29,6 +29,12 @@ _Noreturn void z_error(z_str message, z_i64 offset) {
     exit(1);
 }
 
+_Noreturn void z_arithmetic_trap(z_i64 offset, z_bool zero) {
+    fprintf(stderr, "zop: %s at byte %" PRId64 "\n",
+            zero ? "DivideByZero" : "IntegerOverflow", offset);
+    exit(101);
+}
+
 // Borrowed slices and map keys stay valid until the process exits.
 static void *allocate(size_t size) {
     static unsigned char *next;
@@ -149,19 +155,37 @@ z_str z_lookup(z_Map map, z_str key) {
     return Z_LIT("");
 }
 
-z_str z_input(void) {
+static z_str read_bytes(FILE *stream) {
     size_t capacity = 4096, len = 0;
     char *data = allocate(capacity);
     for (;;) {
-        len += fread(data + len, 1, capacity - len, stdin);
-        if (ferror(stdin)) die("stdin read failed");
-        if (feof(stdin)) return text(data, len);
+        len += fread(data + len, 1, capacity - len, stream);
+        if (ferror(stream)) die("read failed");
+        if (feof(stream)) return text(data, len);
         if (capacity > INT64_MAX / 2) die("input too large");
         capacity *= 2;
         char *larger = allocate(capacity);
         memcpy(larger, data, len);
         data = larger;
     }
+}
+
+z_str z_input(void) { return read_bytes(stdin); }
+
+z_str zop_read_file(z_i64 io, z_str path) {
+    if (io != 0) die("invalid Io capability");
+    if (memchr(path->data, 0, path->len)) die("invalid file path");
+    char *name = allocate(path->len + 1);
+    memcpy(name, path->data, path->len);
+    name[path->len] = 0;
+    FILE *file = fopen(name, "rb");
+    if (!file) {
+        fprintf(stderr, "zop: cannot open %s\n", name);
+        exit(2);
+    }
+    z_str result = read_bytes(file);
+    if (fclose(file)) die("cannot close file");
+    return result;
 }
 
 // Publish only on success. A failed translation must leave no partial artifact.

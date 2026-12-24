@@ -97,11 +97,19 @@ Run `.zop/zop shadow examples/imports/main.zop`. Both paths print
 `hello, Zop!`. See [named sibling imports](docs/architecture/self-hosting.md#named-sibling-imports)
 for the current limits.
 
+Try [shared types](examples/geometry/main.zop) and the [bundled library](docs/architecture/stdlib.md#experimental-library)
+with either self-hosted driver.
+
+```sh
+.zop/zop shadow examples/geometry/main.zop
+.zop/zop shadow examples/library.zop
+```
+
 ## Edit Zop
 
 Open a `.zop` file in [VS Code](editors/vscode) or [Neovim](editors/neovim).
 Both use [zop-lsp](editors/lsp) for syntax errors, semantic highlighting,
-hover, an outline and go-to-definition within the file. Other editors can
+hover, an outline and go-to-definition across open sibling files. Other editors can
 use the [Tree-sitter grammar](editors/tree-sitter-zop) or start the server
 over stdio. The [web preview](editors/web) uses Geist Mono Highlight for
 editable examples.

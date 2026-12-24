@@ -229,6 +229,18 @@ fn z_error message: str, offset: i64
     rt_diagnostic "\n"
     exit 1
 
+# An arithmetic trap exits before buffered output is published. The driver
+# distinguishes this diagnostic from an ordinary return of 101.
+fn z_arithmetic_trap offset: i64, zero: bool
+    if zero
+        rt_diagnostic "zop: DivideByZero at byte "
+    else
+        rt_diagnostic "zop: IntegerOverflow at byte "
+
+    rt_diagnostic z_number(offset)
+    rt_diagnostic "\n"
+    exit 101
+
 fn z_option -> str
     return rt_string rt_word(rt_state() + 40)
 

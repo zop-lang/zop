@@ -234,7 +234,95 @@ fn check_types(zop: &Path, dir: &Path) {
     }
 }
 
+fn check_library(zop: &Path, dir: &Path) {
+    let entry = dir.join("library.zop");
+    let input = dir.join("input bytes");
+    fs::write(&input, b"hello\0world\n").unwrap();
+    let copy = "from std.io import read_file\n\nfn main io: Io -> i64\n    write io, read_file(io, \"input bytes\")\n\n    0\n";
+    fs::write(&entry, copy).unwrap();
+    let bytes = run(Command::new(zop).current_dir(dir).arg("run").arg(&entry));
+    assert_eq!(bytes.stdout, b"hello\0world\n");
+
+    // Reference execution must never repeat a filesystem operation.
+    let refused = Command::new(zop).current_dir(dir).arg("shadow").arg(&entry).output().unwrap();
+    assert!(!refused.status.success());
+    assert!(refused.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("unsupported HIR call zop_read_file")
+    );
+
+    fs::write(&entry, copy.replace("read_file(io,", "read_file(0,")).unwrap();
+    let forged = Command::new(zop).arg("emit-hir").arg(&entry).output().unwrap();
+    assert!(!forged.status.success());
+    assert!(String::from_utf8_lossy(&forged.stderr).contains("expected Io"));
+
+    fs::write(&entry, copy.replace("read_file(io,", "host_read(io,")).unwrap();
+    let private = Command::new(zop).arg("emit-hir").arg(&entry).output().unwrap();
+    assert!(!private.status.success());
+    assert!(String::from_utf8_lossy(&private.stderr).contains("unknown name"));
+
+    // Child scopes may shadow a parent value with the empty string.
+    fs::write(&entry, "fn main -> i64\n    outer = table()\n    put outer, \"key\", \"parent\"\n\n    inner = scope outer\n    write lookup(inner, \"key\")\n    put inner, \"key\", \"\"\n    write lookup(inner, \"key\")\n\n    0\n").unwrap();
+    assert_eq!(run(Command::new(zop).arg("shadow").arg(&entry)).stdout, b"parent");
+    assert_eq!(
+        run(Command::new(zop).args(["shadow", "examples/library.zop"])).stdout,
+        b"result 42\n"
+    );
+}
+
+fn check_module_graph(driver: &Path, dir: &Path) {
+    // Both imports reach the same Point definition. One module returns it
+    // and the other accepts it as an argument.
+    assert_eq!(
+        run(Command::new(driver).args(["shadow", "examples/geometry/main.zop"])).stdout,
+        b"42\n"
+    );
+
+    let root = dir.join("graph");
+    fs::create_dir(&root).unwrap();
+    let entry = root.join("main.zop");
+    let point = "type Point\n    x: i64\n";
+    fs::write(root.join("first.zop"), point).unwrap();
+    fs::write(root.join("second.zop"), point).unwrap();
+    fs::write(
+        root.join("producer.zop"),
+        "from first import Point\n\nfn make -> Point\n    Point 42\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("consumer.zop"),
+        "from second import Point\n\nfn take p: Point -> i64\n    p.x\n",
+    )
+    .unwrap();
+    let program =
+        "from producer import make\nfrom consumer import take\n\nfn main -> i64\n    take make()\n";
+    fs::write(&entry, program).unwrap();
+    let reject = |diagnostic: &str| {
+        let r = Command::new(driver).arg("emit-hir").arg(&entry).output().unwrap();
+        assert_eq!(r.status.code(), Some(1), "{r:?}");
+        assert!(r.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&r.stderr).contains(diagnostic), "{r:?}");
+    };
+    reject("expected second.Point");
+
+    fs::write(
+        root.join("consumer.zop"),
+        "from first import Point\n\nfn take p: Point -> i64\n    p.x\n",
+    )
+    .unwrap();
+    // No direct import of first in the entry file. The driver must discover it.
+    assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"");
+
+    fs::write(&entry, program.replace("import make", "import make, Point")).unwrap();
+    reject("unknown import");
+    fs::write(&entry, program).unwrap();
+    fs::write(root.join("first.zop"), "from producer import make\n").unwrap();
+    reject("cyclic import");
+}
+
 fn check_modules(driver: &Path, dir: &Path) {
+    check_module_graph(driver, dir);
+    check_library(driver, dir);
     let entry = dir.join("import test.zop");
     fs::write(
         dir.join("a.zop"),
@@ -275,7 +363,45 @@ fn check_modules(driver: &Path, dir: &Path) {
     assert_eq!(run(Command::new(driver).arg("shadow").arg(&entry)).stdout, b"continued");
 }
 
+fn check_arithmetic_failures(zop: &Path, dir: &Path) {
+    let source = dir.join("arithmetic.zop");
+    for (expression, op, category) in [
+        ("9223372036854775807 + 1", "+", "IntegerOverflow"),
+        ("-9223372036854775808 - 1", "-", "IntegerOverflow"),
+        ("-(-9223372036854775808)", "-(", "IntegerOverflow"),
+        ("3037000500 * 3037000500", "*", "IntegerOverflow"),
+        ("-9223372036854775808 * -1", "*", "IntegerOverflow"),
+        ("1 // 0", "//", "DivideByZero"),
+        ("2 % 0", "%", "DivideByZero"),
+        ("-9223372036854775808 // -1", "//", "IntegerOverflow"),
+        ("-9223372036854775808 % -1", "%", "IntegerOverflow"),
+    ] {
+        let text = format!(
+            "fn main -> i64\n    write \"hidden\"\n\n    write number({expression})\n    0\n"
+        );
+        let pos = text.rfind(op).unwrap();
+        let expected = format!("zop: {category} at byte {pos}\n");
+        fs::write(&source, text).unwrap();
+        for mode in ["interpret", "run", "shadow"] {
+            let result = Command::new(zop).arg(mode).arg(&source).output().unwrap();
+            assert_eq!(result.status.code(), Some(101), "{mode}: {expression}: {result:?}");
+            assert_eq!(result.stderr, expected.as_bytes(), "{mode}: {expression}");
+            assert!(result.stdout.is_empty(), "{mode}: {expression}");
+        }
+    }
+
+    // The signed minimum is a valid negative product. Status 101 alone
+    // is also an ordinary user exit, distinct from a diagnostic.
+    fs::write(&source, "fn main -> i64\n    write number(-4611686018427387904 * 2)\n\n    101\n")
+        .unwrap();
+    assert_eq!(
+        run(Command::new(zop).arg("shadow").arg(&source)).stdout,
+        i64::MIN.to_string().as_bytes()
+    );
+}
+
 fn check_shadow(zop: &Path, dir: &Path) {
+    check_arithmetic_failures(zop, dir);
     check_modules(zop, dir);
     assert_eq!(
         run(Command::new(zop).args(["shadow", "examples/hello.zop"])).stdout,
@@ -326,6 +452,16 @@ fn check_disagreement(zop: &Path, dir: &Path) {
     fs::write(&wrong, "fn main -> i64\n    write(\"wrong\")\n    return 0\n").unwrap();
     run(Command::new(zop).arg("build").arg(&wrong).arg("-o").arg(&interpreter));
     let shadow = Command::new(zop).args(["shadow", "examples/fibonacci.zop"]).output().unwrap();
+    assert_eq!(shadow.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&shadow.stderr).contains("shadow mismatch"));
+    assert!(shadow.stdout.is_empty());
+
+    // A matching status is insufficient when the interpreter reports
+    // a different arithmetic failure from native code.
+    fs::write(&wrong, "fn main -> i64\n    1 // 0\n").unwrap();
+    run(Command::new(zop).arg("build").arg(&wrong).arg("-o").arg(&interpreter));
+    fs::write(&wrong, "fn main -> i64\n    9223372036854775807 + 1\n").unwrap();
+    let shadow = Command::new(zop).arg("shadow").arg(&wrong).output().unwrap();
     assert_eq!(shadow.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&shadow.stderr).contains("shadow mismatch"));
     assert!(shadow.stdout.is_empty());
@@ -476,7 +612,7 @@ fn check_native_rebuild(driver: &Path, dir: &Path) {
     assert!(String::from_utf8_lossy(&failed.stderr).contains("bootstrap mismatch in zop-as.s"));
     assert!(failed.stdout.is_empty());
     assert_eq!(fs::read(out.join("zop-as")).unwrap(), installed);
-    assert_eq!(fs::read_dir(out).unwrap().count(), 5);
+    assert_eq!(fs::read_dir(out).unwrap().count(), 6);
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

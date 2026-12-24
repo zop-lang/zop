@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+fn starts_with text: str, prefix: str -> bool
+    n = size prefix
+
+    n <= size(text) and same(slice(text, 0, n), prefix)
+
+fn ends_with text: str, suffix: str -> bool
+    start = size(text) - size(suffix)
+
+    start >= 0 and same(slice(text, start, size(text)), suffix)
+
+fn ascii_space c: i64 -> bool
+    c == 32 or (c >= 9 and c <= 13)
+
+fn trim text: str -> str
+    first = 0
+    last = size text
+
+    while first < last and ascii_space(byte(text, first))
+        first = first + 1
+
+    while last > first and ascii_space(byte(text, last - 1))
+        last = last - 1
+
+    slice text, first, last

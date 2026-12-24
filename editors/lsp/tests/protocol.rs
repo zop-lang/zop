@@ -68,6 +68,15 @@ fn invariant_bootstrap_sources_and_examples_have_clean_syntax_and_navigable_symb
         include_str!("../../../bootstrap/tape.zop"),
         include_str!("../../../examples/answer.zop"),
         include_str!("../../../examples/hello.zop"),
+        include_str!("../../../examples/geometry/main.zop"),
+        include_str!("../../../examples/geometry/move.zop"),
+        include_str!("../../../examples/geometry/point.zop"),
+        include_str!("../../../examples/library.zop"),
+        include_str!("../../../bootstrap/core.text.zop"),
+        include_str!("../../../bootstrap/files.zop"),
+        include_str!("../../../bootstrap/math.zop"),
+        include_str!("../../../bootstrap/std.io.zop"),
+        include_str!("../../../bootstrap/std.mem.zop"),
         include_str!("../../../examples/imports/main.zop"),
         include_str!("../../../examples/imports/greetings.zop"),
         include_str!("../../../examples/fibonacci.zop"),
@@ -162,4 +171,19 @@ fn invariant_imported_calls_point_to_the_local_binding() {
     assert_eq!(out[1]["params"]["diagnostics"], json!([]));
     assert_eq!(out[2]["result"]["range"]["start"], json!({"line":0,"character":22}));
     assert_eq!(out[3]["result"]["contents"]["value"], "from greetings import greet");
+}
+
+#[test]
+fn invariant_definition_follows_only_the_open_sibling_module() {
+    let mut sibling = open("fn twice x: i64 -> i64\n    x * 2\n");
+    sibling["params"]["textDocument"]["uri"] = json!("file:///helper.zop");
+    let out = session(vec![
+        open("from helper import twice\n\nfn main -> i64\n    twice 21\n"),
+        sibling,
+        request("definition", 3, 5),
+        request("hover", 3, 5),
+    ]);
+    assert_eq!(out[3]["result"]["uri"], "file:///helper.zop");
+    assert_eq!(out[3]["result"]["range"]["start"], json!({"line":0,"character":3}));
+    assert_eq!(out[4]["result"]["contents"]["value"], "fn twice x: i64 -> i64");
 }

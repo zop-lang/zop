@@ -4,8 +4,10 @@
 //! One version of an editor buffer. Project compiler byte spans to UTF-16
 //! here so diagnostics, tokens, navigation and the outline agree on positions.
 
+use std::collections::HashMap;
+
 use line_index::{LineIndex, WideEncoding};
-use lsp_types::{Position, Range, SemanticToken, SemanticTokens, Uri};
+use lsp_types::{DocumentSymbol, Position, Range, SemanticToken, SemanticTokens, Uri};
 use serde_json::{Value, json};
 
 use crate::{
@@ -25,8 +27,10 @@ pub(crate) struct Document {
     lines: LineIndex,
     /// Nonoverlapping tokens ordered by source offset.
     pub(crate) marks: Vec<Highlight>,
+    /// Local binding token to sibling module, scoped to this document version.
+    pub(crate) imports: HashMap<usize, String>,
     /// Top-level declarations in source order.
-    pub(crate) symbols: Vec<Value>,
+    pub(crate) symbols: Vec<DocumentSymbol>,
 }
 
 impl Document {
@@ -36,6 +40,7 @@ impl Document {
             lines: LineIndex::new(&text),
             marks: lexer::highlights(&text),
             text,
+            imports: HashMap::new(),
             symbols: Vec::new(),
         };
         let diagnostics = match syntax::parse(&doc.text) {
@@ -99,17 +104,41 @@ impl Document {
         SemanticTokens { result_id: Some(self.version.to_string()), data }
     }
 
-    pub(crate) fn lookup(&self, pos: Position, uri: &Uri, hover: bool) -> Value {
+    pub(crate) fn lookup(
+        &self,
+        pos: Position,
+        uri: &Uri,
+        hover: bool,
+        buffers: &crate::Buffers,
+    ) -> Value {
         let index = self.marks.partition_point(|m| self.range(m.span).end <= pos);
         let Some(mark) = self.marks.get(index).filter(|m| self.range(m.span).start <= pos) else {
             return Value::Null;
         };
         let Some(target) = mark.binding else { return Value::Null };
-        let range = self.range(self.marks[target].span);
-        if !hover {
-            return json!({"uri":uri,"range":range});
+        let span = self.marks[target].span;
+        // Resolve at request time. A sibling can change or close without
+        // a change to the importing buffer. Never read the filesystem.
+        let mut document = self;
+        let mut target_uri = uri.as_str();
+        let mut range = self.range(span);
+        if let Some(module) = self.imports.get(&target)
+            && let Some((directory, _)) = uri.as_str().rsplit_once('/')
+            && let Some((key, sibling)) =
+                buffers.get_key_value(&format!("{directory}/{module}.zop"))
+        {
+            let name = &self.text[span.start..span.end];
+            let Some(symbol) = sibling.symbols.iter().find(|s| s.name == name) else {
+                return Value::Null;
+            };
+            document = sibling;
+            target_uri = key;
+            range = symbol.selection_range;
         }
-        let value = self.text.lines().nth(range.start.line as usize).map(str::trim);
+        if !hover {
+            return json!({"uri":target_uri,"range":range});
+        }
+        let value = document.text.lines().nth(range.start.line as usize).map(str::trim);
         json!({"contents":{"kind":"plaintext","value":value},"range":self.range(mark.span)})
     }
 }

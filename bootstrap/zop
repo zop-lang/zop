@@ -28,15 +28,21 @@ mlir=
 if [[ -s $tmp/imports ]]; then
     frame_source "$source_file" > "$tmp/files"
     root=$(dirname -- "$2")
-    while IFS= read -r module; do
-        path="$root/$module.zop"
-        if [[ ! -f $path || -L $path ]]; then
-            echo "cannot open module $path" >&2
-            exit 1
-        fi
-        cat < "$path" > "$tmp/module"
-        frame_source "$tmp/module" >> "$tmp/files"
-    done < "$tmp/imports"
+    while [[ -s $tmp/imports ]]; do
+        while IFS= read -r module; do
+            case "$module" in
+                @*) path="$dir/lib/${module#@}.zop" ;;
+                *) path="$root/$module.zop" ;;
+            esac
+            if [[ ! -f $path || -L $path ]]; then
+                echo "cannot open module $path" >&2
+                exit 1
+            fi
+            cat < "$path" > "$tmp/module"
+            frame_source "$tmp/module" >> "$tmp/files"
+        done < "$tmp/imports"
+        "$dir/zopc" --dependencies < "$tmp/files" > "$tmp/imports"
+    done
     source_file="$tmp/files"
     hir=--bundle-hir
     mlir=--bundle-mlir
@@ -58,9 +64,9 @@ if [[ $1 == interpret ]]; then
 fi
 if [[ $1 == shadow ]]; then
     reference=0
-    "$dir/zopi" < "$tmp/program.hir" > "$tmp/reference" 2> "$tmp/errors" || reference=$?
-    if [[ -s $tmp/errors || $reference -ge 128 ]]; then
-        cat "$tmp/errors" >&2
+    "$dir/zopi" < "$tmp/program.hir" > "$tmp/reference" 2> "$tmp/reference.err" || reference=$?
+    if [[ $reference -ge 128 || ($reference -ne 101 && -s $tmp/reference.err) ]]; then
+        cat "$tmp/reference.err" >&2
         echo "reference execution failed (status $reference)" >&2
         exit 1
     fi
@@ -75,10 +81,15 @@ case "$1" in
     shadow)
         native=0
         (ulimit -t 10; exec "$tmp/program") < /dev/null > "$tmp/native" 2> "$tmp/errors" || native=$?
-        if [[ -s $tmp/errors || $native -ne $reference ]] || ! cmp -s "$tmp/reference" "$tmp/native"; then
+        if [[ $native -ne $reference ]] || ! cmp -s "$tmp/reference" "$tmp/native" ||
+            ! cmp -s "$tmp/reference.err" "$tmp/errors"; then
             cat "$tmp/errors" >&2
             echo "shadow mismatch (reference $reference, native $native)" >&2
             exit 1
+        fi
+        if [[ -s $tmp/errors ]]; then
+            cat "$tmp/errors" >&2
+            exit "$native"
         fi
         cat "$tmp/native"
         ;;

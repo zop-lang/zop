@@ -3,14 +3,6 @@
 
 # Trusted Darwin driver, compiled together with runtime.zop. Pass arguments
 # directly to posix_spawn. Neither source nor output paths are shell input.
-fn rt_cstr s: str -> i64
-    n = z_size s
-    data = rt_allocate n + 1
-    memcpy data, rt_address(s), n
-    rt_store_byte data + n, 0
-
-    return data
-
 fn rt_directory path: str -> str
     i = z_size path
     while i > 0 and z_byte(path, i - 1) != 47
@@ -105,17 +97,6 @@ fn rt_spawn args: i64, source: str, output: str, errors: str -> i64
         return 128 + signal
     return value // 256 % 256
 
-fn rt_contents path: str -> str
-    fd = open rt_cstr(path), 0
-    if fd >= 2147483648 or fd < 0
-        rt_die z_join("cannot open ", path)
-
-    text = rt_read fd, z_join("cannot read ", path)
-    if close(fd) != 0
-        rt_die "cannot close comparison file"
-
-    return text
-
 # Only the driver and its final child inherit this stricter CPU limit.
 fn rt_limit
     limit = rt_allocate 16
@@ -127,7 +108,7 @@ fn rt_limit
         if setrlimit(0, limit) != 0
             rt_die "cannot set CPU limit"
 
-fn rt_shadow program: str, work: str, expected: i64 -> i64
+fn rt_shadow program: str, work: str, expected: i64, diagnostic: str -> i64
     actual = z_join work, "/native"
     errors = z_join work, "/errors"
 
@@ -136,9 +117,13 @@ fn rt_shadow program: str, work: str, expected: i64 -> i64
 
     if status >= 0
         message = rt_contents errors
-        if z_size(message) == 0 and status == expected
+        if status == expected and z_same(message, diagnostic)
             bytes = rt_contents actual
             if z_same bytes, rt_contents(z_join(work, "/reference"))
+                if z_size(diagnostic) > 0
+                    rt_diagnostic diagnostic
+                    return expected
+
                 z_write bytes
                 return 0
         rt_diagnostic message
@@ -170,28 +155,38 @@ fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: 
 
     if z_size(names) > 0
         files = rt_frame text
-        i = 0
-        while i < z_size(names)
-            start = i
-            while z_byte(names, i) != 10
+        while z_size(names) > 0
+            i = 0
+            while i < z_size(names)
+                start = i
+                while z_byte(names, i) != 10
+                    i = i + 1
+                dir = root
+                if z_byte(names, start) == 64
+                    dir = z_join tools, "lib/"
+                    start = start + 1
+                path = z_join dir, z_join(z_slice(names, start, i), ".zop")
+
+                # Darwin O_NOFOLLOW | O_NONBLOCK prevents following a sibling
+                # symlink or blocking on an unopened pipe.
+                fd = open rt_cstr(path), 260
+                if fd < 0 or fd >= 2147483648
+                    rt_diagnostic z_join("cannot open module ", z_join(path, "\n"))
+                    return 1
+
+                body = rt_read fd, z_join("cannot read ", path)
+                if close(fd) != 0
+                    rt_die "cannot close module"
+
+                files = z_join files, rt_frame(body)
                 i = i + 1
-            path = z_join root, z_join(z_slice(names, start, i), ".zop")
 
-            # Darwin O_NOFOLLOW | O_NONBLOCK prevents following a sibling
-            # symlink or blocking on an unopened pipe.
-            fd = open rt_cstr(path), 260
-            if fd < 0 or fd >= 2147483648
-                rt_diagnostic z_join("cannot open module ", z_join(path, "\n"))
-                return 1
+            rt_save source, files
+            status = rt_tool compiler, "--dependencies", source, manifest
+            if status != 0
+                return status
+            names = rt_contents manifest
 
-            body = rt_read fd, z_join("cannot read ", path)
-            if close(fd) != 0
-                rt_die "cannot close module"
-
-            files = z_join files, rt_frame(body)
-            i = i + 1
-
-        rt_save source, files
         flag = "--bundle-hir"
         if z_same mode, "emit-mlir"
             flag = "--bundle-mlir"
@@ -216,6 +211,7 @@ fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destinatio
         return rt_spawn interpreter, hir, "", ""
 
     expected = 0
+    diagnostic = ""
     if z_same mode, "shadow"
         # The interpreter and emitter consume the very same checked bytes.
         errors = z_join work, "/errors"
@@ -223,9 +219,11 @@ fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destinatio
         if expected < 0
             return 1
 
-        message = rt_contents errors
-        if expected >= 128 or z_size(message) != 0
-            rt_diagnostic message
+        diagnostic = rt_contents errors
+        # Only arithmetic traps can be compared. An unsupported reference
+        # operation or a depleted instruction budget still stops execution.
+        if expected >= 128 or (expected != 101 and z_size(diagnostic) != 0)
+            rt_diagnostic diagnostic
             rt_diagnostic "reference execution failed\n"
             return 1
 
@@ -250,7 +248,7 @@ fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destinatio
         return 0
 
     if z_same mode, "shadow"
-        return rt_shadow program, work, expected
+        return rt_shadow program, work, expected, diagnostic
 
     return rt_spawn rt_command(program), "", "", ""
 

@@ -92,7 +92,11 @@ impl<'source, 'tokens> Parser<'source, 'tokens> {
 
     fn parse_import(&mut self) -> Option<Import> {
         let start = self.bump().span.start;
-        let module = self.expect_identifier("P0017", "expected sibling module name")?;
+        let mut module = self.expect_identifier("P0017", "expected module name")?;
+        if self.eat(TokenKind::Dot).is_some() {
+            module.push('.');
+            module.push_str(&self.expect_identifier("P0017", "expected module name after dot")?);
+        }
         if self.current().text(self.source) != "import" {
             self.error_current("P0017", "expected import");
             return None;

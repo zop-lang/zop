@@ -36,7 +36,7 @@ case "$2" in
     *) echo "expected --seed or --from" >&2; exit 2 ;;
 esac
 
-cat "$root/runtime.zop" "$root/driver.zop" "$root/bootstrap.zop" |
+cat "$root/runtime.zop" "$root/files.zop" "$root/driver.zop" "$root/bootstrap.zop" |
     "$work/zopc" --driver | "$work/zop-as" --runtime > "$work/driver.s"
 clang -arch arm64 "$work/driver.s" -o "$work/zop-arm64"
 "$work/zop-arm64" bootstrap "$root" -o "$out"

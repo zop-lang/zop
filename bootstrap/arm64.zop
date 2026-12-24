@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
-from tape import end, word, line, decimal, string_value
+from tape import end, word, line, decimal, string_value, source_offset
 
 # Darwin arm64 backend for the checked instruction stream.
 # Each value lives in one stack slot across calls. Only the first eight
@@ -98,14 +98,28 @@ fn condition op: str -> str
     error join("unknown arm64 operation ", op), 0
     return ""
 
+# Keep position materialization off the successful path. A local forward
+# label works even when two guards share the same source position.
+fn guard success: str, dest: str, zero: bool
+    emit join("    ", join(success, " 1f"))
+    immediate "x0", source_offset(dest)
+    if zero
+        emit "    mov x1, #1"
+    else
+        emit "    mov x1, #0"
+
+    emit "    bl _z_arithmetic_trap"
+    emit "    brk #1"
+    emit "1:"
+
 # SDIV truncates. Correct both results only for inexact quotients with
 # opposite signs. The guards apply to modulo even when its result is zero.
-fn divide op: str
-    emit "    cbz x1, Ltrap"
+fn divide op: str, dest: str
+    guard "cbnz x1,", dest, true
     emit "    mov x9, #0x8000000000000000"
     emit "    cmp x0, x9"
     emit "    ccmn x1, #1, #0, eq"
-    emit "    b.eq Ltrap"
+    guard "b.ne", dest, false
 
     emit "    sdiv x9, x0, x1"
     emit "    msub x10, x9, x1, x0"
@@ -120,26 +134,26 @@ fn divide op: str
         emit "    csel x11, x1, xzr, ne"
         emit "    add x0, x10, x11"
 
-fn binary op: str
+fn binary op: str, dest: str
     if same op, "CheckedAdd"
         emit "    adds x0, x0, x1"
-        emit "    b.vs Ltrap"
+        guard "b.vc", dest, false
         return
 
     if same op, "CheckedSubtract"
         emit "    subs x0, x0, x1"
-        emit "    b.vs Ltrap"
+        guard "b.vc", dest, false
         return
 
     if same op, "CheckedMultiply"
         emit "    smulh x9, x0, x1"
         emit "    mul x0, x0, x1"
         emit "    cmp x9, x0, asr #63"
-        emit "    b.ne Ltrap"
+        guard "b.eq", dest, false
         return
 
     if same(op, "FloorDivide") or same(op, "FloorModulo")
-        divide op
+        divide op, dest
         return
 
     emit "    cmp x0, x1"
@@ -180,7 +194,7 @@ fn value s: str, p: Cell, frame: Frame, op: str, dest: str
             emit "    eor x0, x0, #1"
         else
             emit "    negs x0, x0"
-            emit "    b.vs Ltrap"
+            guard "b.vc", dest, false
         return
 
     ty = word s, p
@@ -209,7 +223,7 @@ fn value s: str, p: Cell, frame: Frame, op: str, dest: str
         return
 
     load frame, word(s, p), "x1"
-    binary op
+    binary op, dest
 
 fn instruction s: str, p: Cell, frame: Frame
     op = word s, p
@@ -348,8 +362,5 @@ fn main -> i64
 
     while get(p) < size(s)
         function s, p
-
-    emit "Ltrap:"
-    emit "    brk #1"
 
     return 0

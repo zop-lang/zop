@@ -1,0 +1,12 @@
+type Axis
+    case Horizontal
+    case Vertical
+
+type Coordinate distinct i64
+
+type Point
+    x: Coordinate
+    y: Coordinate
+
+fn origin -> Point
+    Point Coordinate(0), Coordinate(0)

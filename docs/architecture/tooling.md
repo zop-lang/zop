@@ -8,8 +8,9 @@ a second parser or type checker.
 > The experimental [language server](../../editors/lsp) shares the bootstrap
 > lexer and parser. [VS Code](../../editors/vscode) and
 > [Neovim](../../editors/neovim) provide highlighting, syntax diagnostics,
-> hover, outlines and same-file navigation. Type checking in the editor,
-> completion, formatting and workspace queries remain targets.
+> hover, outlines and navigation within a file or between open sibling
+> modules. Type checking in the editor, completion, formatting and
+> workspace queries remain targets.
 
 ## Goals
 

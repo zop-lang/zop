@@ -12,7 +12,8 @@ module.exports = grammar({
 
   rules: {
     source_file: $ => seq(repeat($.import_declaration), repeat(choice($.function_declaration, $.type_declaration))),
-    import_declaration: $ => seq('from', field('module', $.identifier), 'import',
+    import_declaration: $ => seq('from', field('module', $.identifier),
+      optional(seq('.', field('module', $.identifier))), 'import',
       field('name', $.identifier), repeat(seq(',', field('name', $.identifier))), $._newline),
 
     type_declaration: $ => seq('type', field('name', $.identifier), choice(

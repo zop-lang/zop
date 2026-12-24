@@ -129,7 +129,7 @@ fn request(req: Request, buffers: &Buffers) -> Response {
             let Ok(pos) = from_value(req.params["position"].clone()) else {
                 return invalid("missing document position");
             };
-            doc.lookup(pos, &item.uri, method == "textDocument/hover")
+            doc.lookup(pos, &item.uri, method == "textDocument/hover", buffers)
         }
     };
     Response::new_ok(req.id, value)

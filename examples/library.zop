@@ -1,0 +1,17 @@
+from core.text import starts_with, ends_with, trim
+from std.mem import new_list, push, join_with
+from math import min, max
+
+fn main io: Io -> i64
+    label = trim "  result\n"
+    if not starts_with(label, "res") or not ends_with(label, "ult")
+        return 1
+
+    parts = new_list()
+    push parts, label
+    push parts, number(max(17, min(42, 50)))
+
+    write io, join_with(parts, " ")
+    write io, "\n"
+
+    0

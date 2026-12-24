@@ -59,5 +59,16 @@ ln "$work/3/zopc" "$work/zopc"
 "$work/zop-codegen" < "$work/interpreter.mlir" > "$work/interpreter.o"
 clang "$work/interpreter.o" "$work/runtime.o" -o "$work/zopi"
 
+if [[ -L $out/lib ]]; then
+    echo "invalid library directory" >&2
+    exit 1
+fi
+mkdir -p "$out/lib"
+"$work/3/zopc" --library > "$work/library"
+while IFS= read -r unit; do
+    cp "$root/bootstrap/$unit.zop" "$work/$unit.zop"
+    mv "$work/$unit.zop" "$out/lib/"
+done < "$work/library"
+
 mv "$work/3/zopc" "$work/zopi" "$work/zop-codegen" "$work/zop" "$work/runtime.o" "$out/"
 echo "Stages 2 and 3 match (MLIR, object, executable). Built $out/zop"
