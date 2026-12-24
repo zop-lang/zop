@@ -23,7 +23,7 @@ workspace settings. Clear the setting to use the bundled server again.
 ## Development
 
 Run these commands from `editors/vscode` with Node.js 22 or newer and the
-Rust toolchain used by Zop.
+[native Zop toolchain](../../README.md#run-the-self-hosted-compiler).
 
 ```sh
 npm ci
@@ -31,8 +31,8 @@ npm test
 npm run package
 ```
 
-Packaging builds the sibling `editors/lsp` crate in release mode. To package
-an existing host binary, set `ZOP_LSP` to its path. Set `VSIX_OUT` to choose
+Packaging bundles `../../.zop/zop-lsp`. Set `ZOP_LSP` to select a different
+host binary. Set `VSIX_OUT` to choose
 the output filename.
 
 To test the extension in an isolated desktop profile, run `npm run build`

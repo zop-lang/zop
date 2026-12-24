@@ -15,8 +15,7 @@ if [[ "$actual_topcoat" != "$EXPECTED_TOPCOAT" ]]; then
 fi
 
 mkdir -p "$(dirname "$OUTPUT")"
-cargo run --quiet --release --manifest-path "$ROOT/Cargo.toml" -- \
-    javascript "$ROOT/benchmarks/javascript/affine.zop" "$OUTPUT"
+"$ROOT/.zop/zop" javascript "$ROOT/benchmarks/javascript/affine.zop" "$OUTPUT"
 bun build "$TOPCOAT_DIR/crates/topcoat-runtime/browser/src/surrogate/f64.ts" \
     --target=browser --format=esm --minify --outfile="$TOPCOAT_OUTPUT" >/dev/null
 bun "$ROOT/benchmarks/javascript/core.mjs" "$OUTPUT" "$TOPCOAT_OUTPUT"

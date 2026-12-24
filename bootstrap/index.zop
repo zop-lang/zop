@@ -1,0 +1,283 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# All indices are source byte offsets. Only the LSP boundary converts to
+# UTF-16. Declaration values are a role digit followed by the name's offset.
+from lexer import at, digit, letter, token_end, cat
+from json import Buffer, buffer, append, collect, integer, quote
+from core.text import trim
+
+fn spaces text: str, i: i64 -> i64
+    while at(text, i) == 32 or at(text, i) == 9
+        i = i + 1
+
+    i
+
+fn end_of_line text: str, i: i64 -> i64
+    while i < size(text) and byte(text, i) != 10 and byte(text, i) != 13
+        i = i + 1
+
+    i
+
+fn following text: str, end: i64 -> i64
+    if at(text, end) == 13
+        end = end + 1
+    if at(text, end) == 10
+        end = end + 1
+
+    end
+
+fn width text: str, start: i64, end: i64 -> i64
+    units = 0
+
+    while start < end
+        c = byte text, start
+        if c < 128 or c >= 192
+            units = units + 1
+        if c >= 240
+            units = units + 1
+        start = start + 1
+
+    units
+
+fn position line: i64, column: i64 -> str
+    cat cat("{\"line\":", number(line), ",\"character\":"), number(column), "}"
+
+fn span line: i64, col: i64, length: i64 -> str
+    start = position line, col
+    end = position line, col + length
+    cat cat("{\"start\":", start, ",\"end\":"), end, "}"
+
+# Only ask the compiler lexer for an identifier after checking the first
+# byte. Its string scanner intentionally aborts compilation on malformed input.
+fn word text: str, i: i64 -> str
+    if not letter(at(text, i))
+        return ""
+
+    slice text, i, token_end(text, i)
+
+fn item out: Buffer, text: str
+    if get(out.count) > 0
+        text = join ",", text
+
+    append out, text
+
+fn array out: Buffer -> str
+    cat "[", collect(out), "]"
+
+fn imports names: Map, text: str, i: i64
+    module = word text, i
+    i = i + size(module)
+    if at(text, i) == 46
+        i = i + 1
+        i = i + size(word(text, i))
+
+    i = spaces text, i
+    if not same(word(text, i), "import")
+        return
+
+    i = spaces text, i + 6
+    while letter at(text, i)
+        name = word text, i
+        put names, name, join("3", number(i))
+
+        i = spaces text, i + size(name)
+        if at(text, i) != 44
+            return
+
+        i = spaces text, i + 1
+
+fn next_code text: str, end: i64 -> i64
+    start = following text, end
+    while start < size(text)
+        i = spaces text, start
+        if i < size(text) and at(text, i) != 35 and at(text, i) != 10 and at(text, i) != 13
+            return start
+
+        start = following text, end_of_line(text, i)
+
+    start
+
+fn heading out: Buffer, text: str, name: str, kind: i64, row: i64, col: i64, start: i64
+    title = cat "{\"name\":", quote(name), join(",\"kind\":", number(kind))
+    last = row
+    end = end_of_line text, start
+    stop = width text, start, end
+    i = following text, end
+    next = row + 1
+
+    while i < size(text)
+        first = spaces text, i
+        end = end_of_line text, first
+        if first < end and byte(text, first) != 35
+            if first == i
+                i = size text
+            else
+                last = next
+                stop = width text, i, end
+
+        if i < size(text)
+            i = following text, end
+        next = next + 1
+
+    bounds = cat ",\"range\":{\"start\":", position(row, 0), ",\"end\":"
+    bounds = cat bounds, position(last, stop), "},\"selectionRange\":"
+    item out, cat(title, bounds, join(span(row, col, size(name)), "}"))
+
+# Collect headers before looking inside bodies so forward calls and mutual
+# recursion have the same destination as uses following a declaration.
+fn declarations text: str, out: Buffer -> Map
+    names = table()
+    owner = ""
+    line = 0
+    row = 0
+
+    while line < size(text)
+        end = end_of_line text, line
+        start = spaces text, line
+        first = word text, start
+        i = spaces text, start + size(first)
+        name = word text, i
+
+        if start == line and size(first) > 0
+            owner = ""
+            if same first, "from"
+                imports names, text, i
+
+            if size(name) > 0
+                if same(first, "fn") or same(first, "kn")
+                    put names, name, join("3", number(i))
+                    heading out, text, name, 12, row, i - line, line
+
+                if same first, "type"
+                    owner = name
+                    put names, name, join("2", number(i))
+                    kind = 23
+                    if same word(text, spaces(text, i + size(name))), "distinct"
+                        kind = 5
+                    else
+                        j = next_code text, end
+                        if same word(text, spaces(text, j)), "case"
+                            kind = 10
+
+                    heading out, text, name, kind, row, i - line, line
+
+        if start > line and size(owner) > 0 and same(first, "case") and size(name) > 0
+            put names, cat(owner, ".", name), join("7", number(i))
+
+        line = following text, end
+        row = row + 1
+
+    names
+
+fn line_start text: str, offset: i64 -> i64
+    while offset > 0 and byte(text, offset - 1) != 10 and byte(text, offset - 1) != 13
+        offset = offset - 1
+
+    offset
+
+fn range_at text: str, offset: i64 -> str
+    row = 0
+    i = 0
+    start = line_start text, offset
+
+    while i < start
+        i = following text, end_of_line(text, i)
+        row = row + 1
+
+    span row, width(text, start, offset), size(word(text, offset))
+
+fn name_at text: str, row: i64, col: i64 -> i64
+    i = 0
+    while i < size(text) and row > 0
+        i = following text, end_of_line(text, i)
+        row = row - 1
+
+    end = end_of_line text, i
+    while i < end and col > 0
+        c = byte text, i
+        if c < 128 or c >= 192
+            col = col - 1
+        if c >= 240
+            col = col - 1
+        i = i + 1
+
+    if not letter(at(text, i)) and not digit(at(text, i))
+        return -1
+
+    while i > 0 and (letter(byte(text, i - 1)) or digit(byte(text, i - 1)))
+        i = i - 1
+
+    i
+
+# One compact sorted list of source:destination pairs per revision. Neither
+# editor coordinates nor URI spelling can alias a binding in another buffer.
+fn target links: str, offset: i64 -> i64
+    i = 0
+    while i < size(links)
+        start = i
+        while digit at(links, i)
+            i = i + 1
+
+        source = integer slice(links, start, i)
+        start = i + 1
+        i = start
+        while digit at(links, i)
+            i = i + 1
+
+        if source == offset
+            return integer slice(links, start, i)
+        if source > offset
+            return -1
+
+        i = i + 1
+
+    -1
+
+fn sibling uri: str, declaration: str -> str
+    if not same(word(declaration, 0), "from")
+        return ""
+
+    start = spaces declaration, 4
+    module = word declaration, start
+    if at(declaration, start + size(module)) == 46 or same(module, "math")
+        return ""
+
+    i = size uri
+    while i > 0 and byte(uri, i - 1) != 47
+        i = i - 1
+
+    cat slice(uri, 0, i), module, ".zop"
+
+fn navigate docs: Map, uri: str, row: i64, col: i64, hover: bool -> str
+    text = lookup docs, join("text:", uri)
+    offset = name_at text, row, col
+    if offset < 0
+        return "null"
+
+    dest = target lookup(docs, join("links:", uri)), offset
+    if dest < 0
+        return "null"
+
+    declaration = trim slice(text, line_start(text, dest), end_of_line(text, dest))
+    peer = sibling uri, declaration
+    original = text
+
+    if size(peer) > 0 and size(lookup(docs, join("version:", peer))) > 0
+        name = word text, dest
+        uri = peer
+        text = lookup docs, join("text:", uri)
+        binding = lookup declarations(text, buffer()), name
+        if size(binding) == 0
+            return "null"
+
+        dest = integer slice(binding, 1, size(binding))
+        declaration = trim slice(text, line_start(text, dest), end_of_line(text, dest))
+        if same word(declaration, 0), "from"
+            return "null"
+
+    if hover
+        value = join "{\"contents\":{\"kind\":\"plaintext\",\"value\":", quote(declaration)
+        return cat value, "},\"range\":", join(range_at(original, offset), "}")
+
+    cat cat("{\"uri\":", quote(uri), ",\"range\":"), range_at(text, dest), "}"

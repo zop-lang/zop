@@ -1,0 +1,24 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+fn decimal s: str -> i64
+    if size(s) == 0
+        error "missing integer", 0
+
+    i = 0
+    negative = byte(s, 0) == 45
+    if negative
+        i = 1
+
+    n = 0
+    while i < size(s)
+        digit = byte(s, i) - 48
+        if digit < 0 or digit > 9
+            error "invalid integer", i
+
+        n = n * 10 - digit
+        i = i + 1
+
+    if negative
+        return n
+    return -n

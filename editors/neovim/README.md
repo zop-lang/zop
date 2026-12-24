@@ -7,11 +7,10 @@ highlighting and attaches [zop-lsp](../lsp) over stdio. Use `K` for hover and
 ## Build and try it
 
 Run these commands from the repository root with Node.js, Tree-sitter CLI
-(tested with 0.27.3), a C compiler and Rust installed.
+(tested with 0.27.3), a C compiler and a built Zop toolchain.
 
 ```sh
-cargo build --locked --release --manifest-path editors/lsp/Cargo.toml
-export PATH="$PWD/editors/lsp/target/release:$PATH"
+export PATH="$PWD/.zop:$PATH"
 editors/neovim/build.sh
 nvim --clean --cmd 'set runtimepath^=editors/neovim/dist/zop' examples/answer.zop
 ```

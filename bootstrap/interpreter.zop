@@ -1,7 +1,8 @@
 # Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
-from tape import end, word, line, decimal, string_value, source_offset
+from tape import end, word, line, string_value, source_offset
+from core.number import decimal
 
 # Reference execution of the compiler's checked scalar tape. Functions and
 # labels are indexed once. Each call gets its own local and register values.

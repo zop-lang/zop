@@ -4,25 +4,20 @@ Start `zop-lsp` over stdio for files matching `*.zop` with language ID
 `zop`. The [VS Code](../vscode) extension bundles the executable and the
 [Neovim](../neovim) plugin finds it on `PATH`.
 
-Build from the repository root with Rust 1.95. This crate shares the Rust
-bootstrap lexer and parser. It needs no LLVM, MLIR or installed Zop compiler.
-
-```sh
-cargo build --locked --release --manifest-path editors/lsp/Cargo.toml
-cargo test --locked --manifest-path editors/lsp/Cargo.toml --test protocol
-```
-
-The executable is in `editors/lsp/target/release/` unless Cargo uses a
-custom target directory. The tests launch the server and exchange LSP
-messages over stdin and stdout.
+The [server](../../bootstrap/lsp.zop) ships with the
+[Apple Silicon toolchain](../../README.md#run-the-self-hosted-compiler).
+Start `.zop/zop lsp` or `.zop/zop-lsp` from the repository root.
+`tools/conformance/native.sh` exercises a [Zop protocol
+transcript](../../tests/protocol.zop). The independent wire client runs
+under `tools/conformance/oracles.sh`.
 
 ## Scope
 
 The server reads full, versioned buffers from the client. It never opens
 the document URI or runs the program. Positions use UTF-16 code units.
 
-While you edit, the lexer supplies tokens and the parser reports syntax
-errors. A successful parse adds document symbols, semantic roles, hover
+The shared lexer and document index report lexical and structural errors.
+The index supplies document symbols, semantic roles, hover
 and same-file definitions for functions, types, cases, parameters and
 locals. The shared lexer treats `//` as a single operator. The server performs no
 arithmetic or type checking.

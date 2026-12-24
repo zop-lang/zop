@@ -1,0 +1,149 @@
+# Copyright (c) 2024-2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+fn at s: str, i: i64 -> i64
+    if i >= size(s)
+        return -1
+
+    return byte s, i
+
+fn digit c: i64 -> bool
+    return c >= 48 and c <= 57
+
+fn letter c: i64 -> bool
+    return c == 95 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+
+fn skip s: str, i: i64 -> i64
+    while at(s, i) == 32 or at(s, i) == 13
+        i = i + 1
+
+    if at(s, i) == 35
+        while i < size(s) and byte(s, i) != 10
+            i = i + 1
+
+    return i
+
+fn next_line s: str, p: Cell
+    i = skip s, get(p)
+    while at(s, i) == 10
+        i = skip s, i + 1
+
+    set p, i
+
+fn indent s: str, p: Cell -> i64
+    i = get p
+    if i == size(s)
+        return -1
+
+    while i > 0 and byte(s, i - 1) == 32
+        i = i - 1
+
+    return get(p) - i
+
+fn token_end s: str, start: i64 -> i64
+    c = at s, start
+    if c == -1
+        return start
+
+    i = start + 1
+    if letter c
+        while letter(at(s, i)) or digit(at(s, i))
+            i = i + 1
+
+    if digit c
+        while digit at(s, i)
+            i = i + 1
+
+    if (c == 60 or c == 62 or c == 61 or c == 33) and at(s, i) == 61
+        return i + 1
+    if c == 47 and at(s, i) == 47
+        return i + 1
+    if c == 45 and at(s, i) == 62
+        return i + 1
+
+    if c == 34
+        while at(s, i) != 34
+            if at(s, i) < 32
+                error "invalid string literal", start
+
+            if at(s, i) == 92
+                i = i + 1
+                ch = at s, i
+                if ch != 34 and ch != 92 and ch != 110 and ch != 114 and ch != 116
+                    error "invalid escape", i
+            i = i + 1
+        return i + 1
+
+    return i
+
+fn peek s: str, p: Cell -> str
+    i = get p
+    return slice s, i, token_end(s, i)
+
+fn take s: str, p: Cell -> str
+    token = peek s, p
+    if size(token) == 0
+        error "unexpected end of file", get(p)
+
+    set p, skip(s, get(p) + size(token))
+    return token
+
+fn accept s: str, p: Cell, word: str -> bool
+    if same peek(s, p), word
+        take s, p
+        return true
+
+    return false
+
+fn expect s: str, p: Cell, word: str
+    if not accept(s, p, word)
+        error join("expected ", word), get(p)
+
+fn end_line s: str, p: Cell
+    if get(p) < size(s) and at(s, get(p)) != 10
+        error "expected end of line", get(p)
+
+    next_line s, p
+
+fn reserved name: str -> bool
+    if same(name, "from") or same(name, "import")
+        return true
+    if same(name, "type") or same(name, "case") or same(name, "distinct")
+        return true
+    if same(name, "fn") or same(name, "kn") or same(name, "mut") or same(name, "give")
+        return true
+
+    if same(name, "if") or same(name, "else") or same(name, "while") or same(name, "return")
+        return true
+    if same(name, "for") or same(name, "in") or same(name, "on") or same(name, "and") or same(name, "or")
+        return true
+
+    if same(name, "true") or same(name, "false") or same(name, "not")
+        return true
+    if same(name, "try") or same(name, "to") or same(name, "catch") or same(name, "fail") or same(name, "fails") or same(name, "with")
+        return true
+
+    return same(name, "i64") or same(name, "str") or same(name, "bool") or same(name, "Cell") or same(name, "Map") or same(name, "Io")
+
+fn identifier s: str, p: Cell -> str
+    if not letter(at(s, get(p))) or reserved(peek(s, p))
+        error "expected identifier", get(p)
+
+    return take s, p
+
+fn cat a: str, b: str, c: str -> str
+    return join a, join(b, c)
+
+fn precedence op: str -> i64
+    if same op, "or"
+        return 1
+    if same op, "and"
+        return 2
+    if same(op, "==") or same(op, "!=") or same(op, "<") or same(op, "<=") or same(op, ">") or same(op, ">=")
+        return 3
+    if same(op, "+") or same(op, "-")
+        return 4
+    if same(op, "*") or same(op, "//") or same(op, "%")
+        return 5
+
+    return 0

@@ -1,0 +1,24 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+fn advance counter: Cell -> i64
+    set counter, get(counter) + 1
+
+    get counter
+
+fn difference left: i64, right: i64 -> i64
+    left - right
+
+fn z_difference x: i64 -> i64
+    x
+
+fn main -> i64
+    counter = cell 0
+    result = difference right=advance(counter), left=advance(counter)
+
+    if result != 1 or get(counter) != 2
+        return 1
+    if difference(5, right=3) != 2
+        return 1
+
+    z_difference 0

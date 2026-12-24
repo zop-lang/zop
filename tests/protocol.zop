@@ -1,0 +1,111 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# Black-box protocol transcript. Build once, then run with pipefail:
+#   check | zop-lsp | check verify
+# No imports from the server. A bad Content-Length must fail independently.
+fn send fields: str
+    body = join "{\"jsonrpc\":\"2.0\",", join(fields, "}")
+    write "Content-Length: "
+    write number(size(body))
+    write "\r\n\r\n"
+    write body
+
+fn query id: i64, method: str, position: str
+    head = join "\"id\":", number(id)
+    head = join head, join(",\"method\":\"textDocument/", method)
+    params = "\",\"params\":{\"textDocument\":{\"uri\":\"file:///a.zop\"}"
+
+    send join(head, join(params, join(position, "}")))
+
+fn transcript
+    # A real client advertises enough capabilities to cross a read boundary.
+    chunk = "x"
+    while size(chunk) < 16384
+        chunk = join chunk, chunk
+
+    header = "\"id\":1,\"method\":\"initialize\",\"params\":{\"capabilities\":{\"experimental\":\""
+    send join(header, join(chunk, "\"}}}"))
+    send "\"method\":\"initialized\",\"params\":{}"
+    start = "\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"languageId\":\"zop\",\"version\":1,"
+    source = "## \\ud83e\\udd80\\r\\nfrom helper import twice\\r\\nfn main x: i64 -> i64\\r\\n    twice x\\r\\n"
+    send join(start, join("\"uri\":\"file:///a.zop\",\"text\":\"", join(source, "\"}}")))
+
+    query 2, "semanticTokens/full", ""
+    query 3, "documentSymbol", ""
+    pos = ",\"position\":{\"line\":3,\"character\":5}"
+    query 4, "definition", pos
+
+    send join(start, "\"uri\":\"file:///helper.zop\",\"text\":\"fn twice n: i64 -> i64\\n    n * 2\\n\"}}")
+    query 5, "definition", pos
+    query 6, "hover", pos
+
+    change = "\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"file:///a.zop\",\"version\":"
+    send join(change, "3},\"contentChanges\":[{\"text\":\"fn broken\\n    return (\\n\"}]}")
+    send join(change, "2},\"contentChanges\":[{\"text\":\"\"}]}")
+    query 7, "definition", pos
+    query 8, "hover", ",\"position\":{\"line\":\"bad\",\"character\":1}"
+    send "\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":\"file:///a.zop\"}}"
+    query 9, "semanticTokens/full", ""
+
+    send "\"id\":10,\"method\":\"shutdown\""
+    send "\"method\":\"exit\""
+
+fn matches text: str, i: i64, expected: str -> bool
+    end = i + size(expected)
+    end <= size(text) and same(slice(text, i, end), expected)
+
+fn expect text: str, p: Cell, expected: str
+    i = get p
+    if not matches(text, i, "Content-Length: ")
+        error "missing response header", i
+
+    i = i + 16
+    length = 0
+    while i < size(text) and byte(text, i) >= 48 and byte(text, i) <= 57
+        length = length * 10 + byte(text, i) - 48
+        i = i + 1
+
+    if not matches(text, i, "\r\n\r\n")
+        error "invalid response header", i
+
+    i = i + 4
+    end = i + length
+    if end > size(text)
+        error "truncated response", i
+
+    set p, end
+    while i + size(expected) <= end
+        if matches text, i, expected
+            return
+        i = i + 1
+
+    error join("missing response fragment ", expected), end - length
+
+fn verify text: str
+    p = cell 0
+    expect text, p, "\"semanticTokensProvider\""
+    expect text, p, "\"version\":1,\"diagnostics\":[]"
+    expect text, p, "\"data\":[0,0,5,10,2,"
+    expect text, p, "\"name\":\"main\",\"kind\":12"
+    expect text, p, "\"line\":1,\"character\":19"
+    expect text, p, "\"diagnostics\":[]"
+    expect text, p, "\"uri\":\"file:///helper.zop\""
+    expect text, p, "\"value\":\"fn twice n: i64 -> i64\""
+    expect text, p, "\"code\":\"L0004\""
+    expect text, p, "\"id\":7,\"result\":null"
+    expect text, p, "\"code\":-32602"
+    expect text, p, "\"diagnostics\":[]"
+    expect text, p, "\"code\":-32602"
+    expect text, p, "\"id\":10,\"result\":null"
+
+    if get(p) != size(text)
+        error "unexpected response after shutdown", get(p)
+
+fn main -> i64
+    if same option(), "verify"
+        verify input()
+    else
+        transcript()
+
+    0

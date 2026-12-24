@@ -2,103 +2,67 @@
 
 ## Experimental compiler
 
-[compiler.zop](../../bootstrap/compiler.zop) compiles its own source.
-It tokenizes input, checks names and types, and emits a textual MLIR module.
-[zop-codegen](../../src/bin/zop-codegen.rs) parses and verifies that module
-with MLIR, then uses Cranelift to emit a native object. The
-[driver](../../bootstrap/zop) links the object with the
-[bootstrap runtime](../../bootstrap/zop.h) through Clang.
-
-The initial build runs `zop seed`. The Rust parser reads the embedded
-compiler source and emits C for this one trusted program. Clang builds
-stage 1. Every stage from there emits MLIR. The Rust seed does not run
-when the installed compiler builds a user program.
-
-[tools/bootstrap.sh](../../tools/bootstrap.sh) compiles the same Zop file
-with stage 1 to produce stage 2, then with stage 2 to produce stage 3.
-It compares the MLIR, object files, executables and a further translation
-by stage 3 before installation. These comparisons prove that rebuilding
-stops changing the compiler on this host. They cannot detect a mistake
-shared by every stage.
-
-```sh
-tools/bootstrap.sh
-.zop/zop run examples/fibonacci.zop
-.zop/zop emit-mlir examples/fibonacci.zop
-cargo test --locked --test bootstrap_tests
-```
-
-After editing the Zop source, run `tools/bootstrap.sh .zop --from .zop`.
-This uses the installed frontend and code generator plus the system
-C compiler and linker. It needs no Rust toolchain. Run the initial build
-again to pick up Rust changes. Add a language feature before using it in
-the compiler. Keep the seed building the checked-in source until a
-replacement bootstrap root is pinned.
+[Prior work: #35](https://github.com/zop-lang/zop/pull/35) established
+shared type identities and arithmetic diagnostics. The current development
+build adds native objects, an ECMAScript emitter and a language server to
+the Apple Silicon toolchain. Production gates below remain open.
 
 ### Typed operations
 
-The frontend resolves scalar operators into [typed HIR](ir.md#scalar-hir-in-zop).
-The installer uses the rebuilt compiler to build the reference interpreter
-as an ordinary Zop program. The previous bootstrap predates nominal types.
-Build this version once with the Rust seed before using it to rebuild itself.
+The [frontend](../../bootstrap/compiler.zop) resolves operations into
+[typed HIR](ir.md#scalar-hir-in-zop). It evaluates arguments in source order
+and passes the resulting registers in parameter order. The interpreter and
+ARM64 emitter read the same instruction stream. Both preserve floor division,
+floor modulo and the source position of a trap.
 
 ### Self-hosted ARM64 backend
 
-On Apple Silicon, the [native driver](../../bootstrap/driver.zop) uses the
-[Zop emitter](../../bootstrap/arm64.zop) to lower checked HIR to Darwin
-assembly. Seed once from the installed MLIR compiler. The native driver
-can then rebuild its own toolchain directly.
+Run this only on trusted compiler sources. Rebuilding executes the new tools.
 
 ```sh
-tools/bootstrap-arm64.sh .zop/arm64 --seed .zop
-.zop/arm64/zop-arm64 bootstrap ./bootstrap -o .zop/next
-.zop/next/zop-arm64 shadow examples/fibonacci.zop
-.zop/next/zop-arm64 emit-asm examples/records.zop
+.zop/zop bootstrap ./bootstrap -o next
+next/zop shadow examples/fibonacci.zop
+next/zop emit-asm examples/records.zop
 ```
 
-The [native bootstrap](../../bootstrap/bootstrap.zop) takes a trusted
-source directory and an output directory. It needs three installed
-executables (`zop-arm64`, `zopc` and `zop-as`), macOS system libraries and
-`/usr/bin/clang` for assembly and linking. The old interpreter and runtime
-object can be absent. Run it only on trusted compiler sources. Rebuilding
-executes the new compiler.
+The [driver](../../bootstrap/driver.zop) locates `zopc` and `zop-as` beside
+itself, even through a symlink. Those three binaries, macOS system libraries
+and `/usr/bin/clang` suffice. A missing tool fails the command.
 
-1. Snapshot the sources. The interpreter and emitter each import their
-   functions from the shared [tape reader](../../bootstrap/tape.zop).
-2. Build a fresh runtime, frontend and emitter with the installed tools.
-   This stage lets a change to lowering produce a different first translation.
-3. Build the complete toolchain with those tools, then rebuild with the result.
-   Require byte-identical HIR, assembly and objects for five translation units
-   and identical executables for all four tools.
-4. Only after all comparisons pass, replace the four tools and `runtime.o`
-   by individual renames. Use a fresh output directory when another process
-   needs to use the old toolchain during installation.
+The [bootstrap](../../bootstrap/bootstrap.zop) snapshots the tool sources,
+builds a runtime and frontend, then asks the new frontend for its library
+list. It snapshots those modules before building the emitter. Two complete
+generations must produce identical HIR, assembly and objects for eight
+translation units and identical executables for all six tools. The service
+runtime is linked into the language server. The program runtime and
+[bundled modules](stdlib.md#experimental-library) travel beside the tools.
+Installation renames individual files after comparison. Use a new directory
+when other processes still need the previous installation.
 
-For recovery from a two-tool install that predates the native driver, run
-`tools/bootstrap-arm64.sh .zop/next --from .zop/arm64`. This builds a
-temporary driver from `zopc` and `zop-as`, then delegates the proof to Zop.
-Keep the MLIR seed for recovery from older runtime interfaces.
+The [runtime](../../bootstrap/runtime.zop) owns records, cells, scoped maps,
+byte strings, formatting and buffered I/O. Raw addresses and Darwin process
+calls are private to trusted translation modes. The language server uses a
+[separate entry point](../../bootstrap/service.zop) that copies live string
+bindings and releases the previous request arena after each read.
 
-The [runtime](../../bootstrap/runtime.zop) owns process-lifetime allocation,
-records, cells, scoped maps, byte strings, formatting and buffered I/O.
-Only trusted translation modes can use raw addresses. The private
-`--driver` mode also binds Darwin file and process calls. Ordinary programs
-cannot resolve those operations. General foreign calls, typed pointers and
-the public `Io` interface remain language work.
+The [emitter](../../bootstrap/arm64.zop) passes up to eight word-sized
+arguments in registers and uses at most 4,096 stack slots. `zop object`
+exports freestanding functions with `i64` parameters and results under their
+source names. Calls must resolve inside the object. Arithmetic failures trap
+in hardware because the caller supplies no Zop runtime.
 
-The driver installs the [bundled library](stdlib.md#experimental-library)
-beside the tools. The first upgrade to the file API needs a fresh seed or
-the two-tool recovery command so the new runtime includes `files.zop`.
+### Recovery and comparison
 
-The native driver launches sibling tools directly with argument vectors.
-`shadow` hands the same checked HIR to the interpreter and emitter. A missing
-tool fails the command. The default `zop` driver still uses MLIR and Cranelift.
+[Recovery](../../tools/recover.sh) uses a [pinned Git commit](../../tools/seed-commit)
+containing the Rust frontend, C seed, MLIR verifier, Cranelift JIT and original
+test suite. It rebuilds that toolchain and passes just its frontend and
+assembly emitter to [the two-tool bridge](../../tools/bootstrap.sh). See the
+[cold build instructions](../../README.md#build-without-an-installed-zop).
 
-This initial emitter passes up to eight word-sized arguments in registers
-and stores values across calls in distinct stack slots. It rejects
-functions that need more than 4,096 slots. Its simple frame layout favors
-auditing over compact code. The [parity criteria](testing.md#criteria-for-replacing-a-backend)
-still apply before changing the default.
+`zop emit-mlir` emits textual MLIR. `zop run-mlir` requires an explicit
+`zop-codegen` executable next to the driver. The [comparison
+suite](../../tools/conformance/oracles.sh) stages the pinned adapter in a
+private directory. The native install never searches for a Rust toolchain.
 
 ### MLIR boundary
 
@@ -150,7 +114,7 @@ The bootstrap types `str`, `Cell` and `Map` and the functions listed in
 `builtins` are a temporary runtime interface. The compiler accepts ASCII
 identifiers and byte strings, limits expression nesting to 128 levels and
 indentation to 256 spaces. It does not implement the full type system,
-packages or ownership. The default code generator remains a Rust binary.
+packages or ownership.
 
 ### Named sibling imports
 
@@ -168,15 +132,14 @@ across two modules. Cycles, repeated imports from one module, wildcard
 imports and symlinked dependencies fail. The bootstrap limits a graph
 to 256 files including the entry and 64 levels of dependencies.
 
-Both drivers ask `zopc --imports` for the first files and
+The driver asks `zopc --imports` for the first files and
 `zopc --dependencies` for each additional set. Each file enters the frontend
 as a byte count, a newline, its exact source and a newline. The checked
 stream and MLIR use the same snapshot. Byte offsets in bundled programs
-refer to that buffer. The compiler seed itself remains a single file.
+refer to that buffer.
 
 ```sh
 .zop/zop shadow examples/imports/main.zop
-.zop/arm64/zop-arm64 shadow examples/imports/main.zop
 ```
 
 When upgrading a compiler that predates these imports, use the two-tool

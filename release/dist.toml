@@ -1,0 +1,9 @@
+[package]
+name = "zop"
+version = "0.0.1"
+description = "Zop programming language"
+repository = "https://github.com/zop-lang/zop"
+homepage = "https://github.com/zop-lang/zop"
+license = "Apache-2.0"
+binaries = ["zop", "zopc", "zop-as", "zopi", "zop-js", "zop-lsp"]
+build-command = ["sh", "build.sh"]

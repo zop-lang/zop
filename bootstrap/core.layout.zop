@@ -1,0 +1,276 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+from core.number import decimal
+
+type LayoutError
+    case Ok
+    case ShapeStrideRankMismatch
+    case NegativeExtent
+    case CoordinateRankMismatch
+    case AffineEvaluationOverflow
+    case SliceRankMismatch
+    case FixedCoordinateOutOfBounds
+    case SliceOffsetOverflow
+    case InvalidSwizzle
+    case NegativeSwizzleInput
+    case CompositionOffsetOverflow
+
+# The bootstrap has nullary cases. Keep the diagnostic payload alongside
+# the tag until cases can carry fields.
+type Status
+    code: LayoutError
+    message: str
+
+# A profile is persistent. Appending an axis or replacing an offset creates
+# a new scope, so slicing never changes an existing layout.
+type Profile
+    values: Map
+    rank: i64
+
+fn axes -> Profile
+    Profile table(), 0
+
+fn append profile: Profile, value: i64 -> Profile
+    values = scope profile.values
+    put values, number(profile.rank), number(value)
+
+    Profile values, profile.rank + 1
+
+fn axis profile: Profile, i: i64 -> i64
+    decimal lookup(profile.values, number(i))
+
+type Selectors
+    values: Map
+    rank: i64
+
+fn selectors -> Selectors
+    Selectors table(), 0
+
+fn fixed prior: Selectors, value: i64 -> Selectors
+    values = scope prior.values
+    put values, number(prior.rank), number(value)
+
+    Selectors values, prior.rank + 1
+
+fn free prior: Selectors -> Selectors
+    values = scope prior.values
+    put values, number(prior.rank), "*"
+
+    Selectors values, prior.rank + 1
+
+type Swizzle
+    bits: i64
+    base: i64
+    shift: i64
+
+# Every layout has one affine domain. Layers run from innermost to
+# outermost. Each offset is applied immediately before its swizzle.
+type Layout
+    shape: Profile
+    stride: Profile
+    layers: Map
+    depth: i64
+    status: Status
+
+type SliceResult
+    layout: Layout
+    engine_delta: i64
+
+fn rejected reason: LayoutError, message: str -> Layout
+    Layout axes(), axes(), table(), 0, Status(reason, message)
+
+fn affine shape: Profile, stride: Profile -> Layout
+    if shape.rank != stride.rank
+        prefix = join "shape rank ", number(shape.rank)
+        message = join prefix, join(" differs from stride rank ", number(stride.rank))
+        return rejected LayoutError.ShapeStrideRankMismatch, message
+
+    i = 0
+    while i < shape.rank
+        if axis(shape, i) < 0
+            return rejected LayoutError.NegativeExtent, join("negative extent on axis ", number(i))
+        i = i + 1
+
+    Layout shape, stride, table(), 0, Status(LayoutError.Ok, "")
+
+fn compose outer: Swizzle, offset: i64, inner: Layout -> Layout
+    if inner.status.code != LayoutError.Ok
+        return inner
+
+    # Check the remaining space before subtraction. Even abs(MIN) overflows.
+    bits = outer.bits
+    base = outer.base
+    shift = outer.shift
+    fits = bits >= 0 and bits <= 63 and base >= 0 and base <= 63 - bits
+
+    if not fits or shift > 63 - bits - base or shift < base + bits - 63
+        fields = join number(bits), join(", base=", number(base))
+        fields = join fields, join(", shift=", number(shift))
+        message = join "swizzle bits=", join(fields, " exceeds nonnegative i64")
+        return rejected LayoutError.InvalidSwizzle, message
+
+    layers = scope inner.layers
+    key = number inner.depth
+    put layers, join(key, ":bits"), number(bits)
+    put layers, join(key, ":base"), number(base)
+    put layers, join(key, ":shift"), number(shift)
+    put layers, join(key, ":offset"), number(offset)
+
+    Layout inner.shape, inner.stride, layers, inner.depth + 1, inner.status
+
+fn power_of_two exponent: i64 -> i64
+    value = 1
+    while exponent > 0
+        value = value * 2
+        exponent = exponent - 1
+
+    value
+
+# The seed has no bitwise operators. Read both fields from the original
+# index so even overlapping fields obey simultaneous XOR semantics.
+fn permute bits: i64, base: i64, shift: i64, index: i64 -> i64
+    if bits == 0
+        return index
+
+    source = base
+    destination = base
+    if shift >= 0
+        source = source + shift
+    else
+        destination = destination - shift
+
+    field = index // power_of_two(source)
+    place = power_of_two destination
+    result = index
+
+    while bits > 0 and field > 0
+        if field % 2 == 1
+            if (index // place) % 2 == 0
+                result = result + place
+            else
+                result = result - place
+
+        bits = bits - 1
+        field = field // 2
+        if bits > 0
+            place = place * 2
+
+    result
+
+fn addition_overflows a: i64, b: i64 -> bool
+    (b > 0 and a > 9223372036854775807 - b) or (b < 0 and a < -9223372036854775808 - b)
+
+# Choose signs so the quotient is nonnegative and rounds down. The only
+# unrepresentable bound is MIN // -1, where every positive factor fits.
+fn product_overflows a: i64, b: i64 -> bool
+    if a == 0 or b == 0
+        return false
+
+    if a > 0 and b > 0
+        return a > 9223372036854775807 // b
+    if a < 0 and b < 0
+        return a < -(-9223372036854775807 // b)
+
+    if a > 0
+        return b != -1 and a > -9223372036854775808 // b
+
+    a != -1 and b > -9223372036854775808 // a
+
+fn accumulate total: Cell, coordinate: i64, stride: i64 -> bool
+    if product_overflows coordinate, stride
+        return false
+
+    term = coordinate * stride
+    if addition_overflows get(total), term
+        return false
+
+    set total, get(total) + term
+    true
+
+# Commit the output only on success. As in the flat reference model,
+# evaluation checks rank and arithmetic. Fixed selectors also check bounds.
+fn evaluate layout: Layout, coordinate: Profile, output: Cell -> Status
+    if layout.status.code != LayoutError.Ok
+        return layout.status
+    if coordinate.rank != layout.shape.rank
+        prefix = join "layout expects ", number(layout.shape.rank)
+        message = join prefix, join(" coordinates, got ", number(coordinate.rank))
+        return Status LayoutError.CoordinateRankMismatch, message
+
+    total = cell 0
+    i = 0
+    while i < coordinate.rank
+        if not accumulate(total, axis(coordinate, i), axis(layout.stride, i))
+            return Status LayoutError.AffineEvaluationOverflow, "affine layout evaluation overflowed i64"
+        i = i + 1
+
+    index = get total
+    i = 0
+    while i < layout.depth
+        key = number i
+        offset = decimal lookup(layout.layers, join(key, ":offset"))
+        if addition_overflows index, offset
+            return Status LayoutError.CompositionOffsetOverflow, "layout composition offset overflowed i64"
+
+        index = index + offset
+        if index < 0
+            message = join "swizzle input ", number(index)
+            return Status LayoutError.NegativeSwizzleInput, join(message, " must be nonnegative")
+
+        bits = decimal lookup(layout.layers, join(key, ":bits"))
+        base = decimal lookup(layout.layers, join(key, ":base"))
+        shift = decimal lookup(layout.layers, join(key, ":shift"))
+        index = permute bits, base, shift, index
+        i = i + 1
+
+    set output, index
+    layout.status
+
+fn slice_and_offset layout: Layout, selection: Selectors -> SliceResult
+    if layout.status.code != LayoutError.Ok
+        return SliceResult layout, 0
+    if selection.rank != layout.shape.rank
+        prefix = join "layout expects ", number(layout.shape.rank)
+        message = join prefix, join(" slice selectors, got ", number(selection.rank))
+        return SliceResult rejected(LayoutError.SliceRankMismatch, message), 0
+
+    shape = axes()
+    stride = axes()
+    delta = cell 0
+    i = 0
+
+    while i < selection.rank
+        selector = lookup selection.values, number(i)
+        extent = axis layout.shape, i
+        step = axis layout.stride, i
+
+        if same selector, "*"
+            shape = append shape, extent
+            stride = append stride, step
+        else
+            value = decimal selector
+            if value < 0 or value >= extent
+                prefix = join "coordinate ", join(selector, " is outside extent ")
+                message = join prefix, join(number(extent), join(" on axis ", number(i)))
+                return SliceResult rejected(LayoutError.FixedCoordinateOutOfBounds, message), 0
+
+            if not accumulate(delta, value, step)
+                failure = rejected LayoutError.SliceOffsetOverflow, "affine slice displacement overflowed i64"
+                return SliceResult failure, 0
+
+        i = i + 1
+
+    if layout.depth == 0
+        return SliceResult affine(shape, stride), get(delta)
+
+    # Never move a displacement across a nonlinear map.
+    offset = decimal lookup(layout.layers, "0:offset")
+    if addition_overflows offset, get(delta)
+        failure = rejected LayoutError.CompositionOffsetOverflow, "layout composition offset overflowed i64"
+        return SliceResult failure, 0
+
+    layers = scope layout.layers
+    put layers, "0:offset", number(offset + get(delta))
+
+    SliceResult Layout(shape, stride, layers, layout.depth, layout.status), 0

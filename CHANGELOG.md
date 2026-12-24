@@ -6,6 +6,13 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Rebuild the Apple Silicon toolchain in Zop, including JavaScript emission
+  and the language server. Use `zop` for native builds and `zop test` to
+  require agreement with the interpreter and a successful exit.
+- Pass named arguments in source order, export scalar objects for C callers
+  and evaluate checked layouts with `core.layout`. The former Rust compiler,
+  JIT and MLIR adapter remain available through pinned source recovery.
+
 - Use the first bundled Zop modules for integer bounds, byte strings,
   lists and explicit file reads. Navigate between open sibling modules.
 
