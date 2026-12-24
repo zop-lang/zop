@@ -1,0 +1,442 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+from lexer import at, digit, letter, skip, next_line, indent, token_end, peek, take, accept, expect, end_line, reserved, identifier, precedence, cat
+from core.number import decimal
+from std.mem import StringList, new_list, push, join_with, length
+from js_values import Expr, atom, read_number, unary, binary, materialize
+
+fn read_type s: str, p: Cell -> str
+    pos = get p
+    ty = take s, p
+    if same(ty, "i32") or same(ty, "f64") or same(ty, "bool") or same(ty, "str")
+        return ty
+
+    if same ty, "i64"
+        error "J0002: i64 requires a WebAssembly compute region", pos
+    if same ty, "f32"
+        error "J0002: f32 requires a representation-preserving JavaScript ABI", pos
+
+    error join("J0002: unsupported JavaScript type ", ty), pos
+    return ""
+
+# One scan records every signature and body offset. Resolve forward calls
+# by internal number and expose source identifiers only as export names.
+fn signature s: str, p: Cell, functions: Map, id: str -> str
+    start = get p
+    if accept s, p, "kn"
+        error "J0001: GPU kernels cannot lower to JavaScript", start
+    expect s, p, "fn"
+
+    name = identifier s, p
+    if size(lookup(functions, name)) > 0
+        error "S0003: duplicate function", start
+    put functions, name, id
+
+    parens = accept s, p, "("
+    if parens
+        next_line s, p
+
+    count = 0
+    while letter at(s, get(p))
+        pos = get p
+        param = identifier s, p
+        label = cat id, ":label:", param
+        if size(lookup(functions, label)) > 0
+            error "S0003: duplicate parameter", pos
+
+        expect s, p, ":"
+        ty = read_type s, p
+        put functions, label, number(count)
+        put functions, cat(id, ":param:", number(count)), param
+        put functions, cat(id, ":type:", number(count)), ty
+        count = count + 1
+
+        if parens
+            next_line s, p
+        if accept s, p, ","
+            if parens
+                next_line s, p
+        else
+            if letter at(s, get(p))
+                error "expected comma", get(p)
+
+    if parens
+        expect s, p, ")"
+
+    result = "unit"
+    if accept s, p, "->"
+        result = read_type s, p
+    end_line s, p
+
+    if indent(s, p) <= 0
+        error "expected indented function body", get(p)
+
+    put functions, join(id, ":count"), number(count)
+    put functions, join(id, ":result"), result
+    put functions, join(id, ":body"), number(get(p))
+
+    # A closing parenthesis may be flush left. Only a logical newline
+    # ends the body at the next declaration.
+    groups = 0
+    while get(p) < size(s) and (groups > 0 or indent(s, p) > 0)
+        while get(p) < size(s) and at(s, get(p)) != 10
+            c = at s, get(p)
+            if c == 40
+                groups = groups + 1
+            if c == 41
+                groups = groups - 1
+                if groups < 0
+                    error "unexpected closing parenthesis", get(p)
+            set p, skip(s, token_end(s, get(p)))
+        next_line s, p
+
+    if groups != 0
+        error "unclosed parenthesis", get(p)
+
+    return name
+
+type Body
+    source: str
+    cursor: Cell
+    groups: Cell
+    functions: Map
+    locals: Map
+    count: Cell
+    temps: Cell
+    callees: StringList
+
+fn consume body: Body -> str
+    token = take body.source, body.cursor
+    if same token, "("
+        set body.groups, get(body.groups) + 1
+    if same token, ")"
+        set body.groups, get(body.groups) - 1
+
+    if get(body.groups) > 0
+        next_line body.source, body.cursor
+
+    return token
+
+fn match_token body: Body, token: str -> bool
+    if same peek(body.source, body.cursor), token
+        consume body
+        return true
+
+    return false
+
+fn binding body: Body, name: str, ty: str -> str
+    slot = join "l", number(get(body.count))
+    set body.count, get(body.count) + 1
+    put body.locals, name, slot
+    put body.locals, join(":", slot), ty
+    return slot
+
+# Only a name immediately followed by a single '=' introduces a label.
+fn label_at s: str, p: Cell -> bool
+    if not letter(at(s, get(p)))
+        return false
+    next = skip s, token_end(s, get(p))
+    return at(s, next) == 61 and at(s, next + 1) != 61
+
+fn call body: Body, id: str, pos: i64, depth: i64 -> Expr
+    functions = body.functions
+    push body.callees, id
+    count = decimal lookup(functions, join(id, ":count"))
+    args = new_list()
+    order = table()
+    parens = match_token body, "("
+    named = false
+    reordered = false
+    if count == 0 and not parens
+        error "S0006: expected () after function name", pos
+
+    i = 0
+    while i < count
+        start = get body.cursor
+        c = at body.source, start
+        if c == 41 or c == 10 or c == -1
+            error "S0006: missing argument", start
+
+        index = number i
+        if label_at body.source, body.cursor
+            named = true
+            name = consume body
+            consume body
+            index = lookup functions, cat(id, ":label:", name)
+            if size(index) == 0
+                error "S0006: unknown argument label", start
+        else
+            if named
+                error "S0007: positional argument follows named argument", start
+
+        if size(lookup(order, index)) > 0
+            error "S0007: parameter supplied twice", start
+        put order, index, number(i)
+        if not same(index, number(i))
+            reordered = true
+
+        wanted = lookup functions, cat(id, ":type:", index)
+        value = expression body, 1, depth + 1, parens
+        checked = materialize value, wanted, start
+        if not same(checked.ty, wanted)
+            error "S0006: argument type mismatch", start
+        push args, checked.code
+
+        i = i + 1
+        if i < count and not match_token(body, ",")
+            error "S0006: missing argument", get(body.cursor)
+
+    if parens
+        if count > 0
+            match_token body, ","
+        if not match_token(body, ")")
+            error "S0006: unexpected argument", get(body.cursor)
+
+    # Evaluate in source order. A comma expression keeps the temporaries
+    # inside short-circuit operands, then calls in parameter order.
+    prefix = new_list()
+    values = args
+    if reordered
+        values = new_list()
+        base = get body.temps
+        set body.temps, base + count
+        i = 0
+        while i < count
+            temp = join "t", number(base + i)
+            push prefix, cat(temp, " = ", lookup(args.items, number(i)))
+            source = decimal lookup(order, number(i))
+            push values, join("t", number(base + source))
+            i = i + 1
+
+    code = cat id, "(", join(join_with(values, ", "), ")")
+    if reordered
+        push prefix, code
+        code = cat "(", join_with(prefix, ", "), ")"
+
+    return Expr lookup(functions, join(id, ":result")), code, 9, true, ""
+
+fn primary body: Body, depth: i64, commands: bool -> Expr
+    s = body.source
+    p = body.cursor
+    start = get p
+    if depth > 128
+        error "expression nesting limit", start
+
+    c = at s, start
+    if digit c
+        value = read_number s, p
+        if get(body.groups) > 0
+            next_line s, p
+        return value
+
+    token = consume body
+    if c == 34
+        # The shared lexer admits only the escapes common to Zop and JS.
+        return atom "str", token
+    if same(token, "true") or same(token, "false")
+        return atom "bool", token
+
+    if same token, "("
+        inner = expression body, 1, depth + 1, true
+        if not match_token(body, ")")
+            error "expected closing parenthesis", get(p)
+        return inner
+
+    if same(token, "-") or same(token, "+") or same(token, "not")
+        return unary token, primary(body, depth + 1, true), start
+
+    if not letter(c) or reserved(token)
+        error "expected scalar expression", start
+
+    slot = lookup body.locals, token
+    if size(slot) > 0 and at(s, get(p)) != 40
+        return atom lookup(body.locals, join(":", slot)), slot
+
+    id = lookup body.functions, token
+    if size(id) == 0
+        error join("S0002: unknown name ", token), start
+    next = at s, get(p)
+    if next != 40
+        if not commands
+            error "nested call requires parentheses", start
+        if not letter(next) and not digit(next) and next != 34
+            error "S0002: expected a function call", start
+
+    return call body, id, start, depth
+
+fn power op: str -> i64
+    if same op, "/"
+        return 5
+
+    return precedence op
+
+fn expression body: Body, minimum: i64, depth: i64, commands: bool -> Expr
+    left = primary body, depth, commands
+    rank = power peek(body.source, body.cursor)
+    while rank >= minimum
+        pos = get body.cursor
+        op = consume body
+        right = expression body, rank + 1, depth + 1, commands
+        left = binary left, op, right, pos
+        rank = power peek(body.source, body.cursor)
+
+    return left
+
+fn statement body: Body, result: str -> str
+    s = body.source
+    p = body.cursor
+    start = get p
+    explicit = accept s, p, "return"
+    if explicit and (get(p) == size(s) or at(s, get(p)) == 10)
+        end_line s, p
+        if indent(s, p) > 0
+            error "S0008: expression follows return", get(p)
+        if not same(result, "unit")
+            error "S0004: missing return value", start
+        return "return"
+
+    target = ""
+    if not explicit and label_at(s, p)
+        target = identifier s, p
+        expect s, p, "="
+
+    value = expression body, 1, 0, true
+    end_line s, p
+    last = indent(s, p) <= 0
+    if explicit and not last
+        error "S0008: expression follows return", get(p)
+
+    if size(target) > 0
+        if last and not same(result, "unit")
+            error "S0004: missing return value", start
+        if same value.ty, "unit"
+            error "S0004: cannot bind a unit result", start
+
+        slot = lookup body.locals, target
+        wanted = lookup body.locals, join(":", slot)
+        assigned = materialize value, wanted, start
+        if size(slot) == 0
+            slot = join "let ", binding(body, target, assigned.ty)
+        else
+            if not same(wanted, assigned.ty)
+                error "S0005: assignment changes type", start
+
+        return cat slot, " = ", assigned.code
+
+    if last
+        checked = materialize value, result, start
+        if not same(checked.ty, result)
+            error "S0004: return type mismatch", start
+        if not same(result, "unit")
+            return join "return ", checked.code
+
+    if value.calls
+        return value.code
+
+    return ""
+
+fn emit_function s: str, functions: Map, id: str
+    start = decimal lookup(functions, join(id, ":body"))
+    body = Body s, cell(start), cell(0), functions, table(), cell(0), cell(0), new_list()
+    count = decimal lookup(functions, join(id, ":count"))
+    params = new_list()
+    i = 0
+    while i < count
+        name = lookup functions, cat(id, ":param:", number(i))
+        ty = lookup functions, cat(id, ":type:", number(i))
+        push params, binding(body, name, ty)
+        i = i + 1
+
+    result = lookup functions, join(id, ":result")
+    lines = new_list()
+    depth = indent s, body.cursor
+    while indent(s, body.cursor) > 0
+        if indent(s, body.cursor) != depth
+            error "unexpected indentation", get(body.cursor)
+
+        code = statement body, result
+        if size(code) > 0
+            push lines, cat("    ", code, ";\n")
+
+    i = 0
+    while i < length(body.callees)
+        put functions, cat(id, ":call:", number(i)), lookup(body.callees.items, number(i))
+        i = i + 1
+
+    write cat("function ", id, "(")
+    write join(join_with(params, ", "), ") {\n")
+    if get(body.temps) > 0
+        temps = new_list()
+        i = 0
+        while i < get(body.temps)
+            push temps, join("t", number(i))
+            i = i + 1
+
+        write cat("    let ", join_with(temps, ", "), ";\n")
+
+    i = 0
+    while i < length(lines)
+        write lookup(lines.items, number(i))
+        i = i + 1
+
+    write "}\n\n"
+
+# An omitted result means unit only for nonrecursive functions. Check the
+# completed call graph before the runtime publishes any generated bytes.
+fn check_recursion functions: Map, root: str
+    if not same(lookup(functions, join(root, ":result")), "unit")
+        return
+
+    queue = new_list()
+    seen = table()
+    push queue, root
+    i = 0
+    while i < length(queue)
+        caller = lookup queue.items, number(i)
+        prefix = join caller, ":call:"
+        j = 0
+        callee = lookup functions, join(prefix, number(j))
+        while size(callee) > 0
+            if same callee, root
+                pos = decimal lookup(functions, join(root, ":body"))
+                error "S0010: recursive function requires an explicit result type", pos
+
+            if size(lookup(seen, callee)) == 0
+                put seen, callee, "visited"
+                push queue, callee
+
+            j = j + 1
+            callee = lookup functions, join(prefix, number(j))
+        i = i + 1
+
+fn main -> i64
+    s = input()
+    p = cell 0
+    functions = table()
+    exports = new_list()
+    next_line s, p
+    while get(p) < size(s)
+        if indent(s, p) != 0
+            error "unexpected indentation", get(p)
+
+        id = join "b", number(length(exports))
+        name = signature s, p, functions, id
+        push exports, cat(id, " as ", name)
+
+    i = 0
+    while i < length(exports)
+        emit_function s, functions, join("b", number(i))
+        i = i + 1
+
+    i = 0
+    while i < length(exports)
+        check_recursion functions, join("b", number(i))
+        i = i + 1
+
+    if length(exports) == 0
+        write "export {};\n"
+    else
+        write cat("export { ", join_with(exports, ", "), " };\n")
+
+    return 0

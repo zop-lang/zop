@@ -1,7 +1,8 @@
 # Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
-from tape import end, word, line, decimal, string_value, source_offset
+from tape import end, word, line, string_value, source_offset
+from core.number import decimal
 
 # Darwin arm64 backend for the checked instruction stream.
 # Each value lives in one stack slot across calls. Only the first eight
@@ -102,6 +103,12 @@ fn condition op: str -> str
 # label works even when two guards share the same source position.
 fn guard success: str, dest: str, zero: bool
     emit join("    ", join(success, " 1f"))
+    if same option(), "--object"
+        # A freestanding C caller has no Zop runtime to report the trap.
+        emit "    brk #1"
+        emit "1:"
+        return
+
     immediate "x0", source_offset(dest)
     if zero
         emit "    mov x1, #1"
@@ -209,7 +216,7 @@ fn value s: str, p: Cell, frame: Frame, op: str, dest: str
             load frame, word(s, p), argument(i)
             i = i + 1
 
-        emit join("    bl _", a)
+        emit join("    bl ", assembly_name(a))
         if same ty, "v"
             emit "    mov x0, #0"
         return
@@ -257,6 +264,41 @@ fn instruction s: str, p: Cell, frame: Frame
     value s, p, frame, op, dest
     save frame, dest, "x0"
 
+fn assembly_name name: str -> str
+    if same option(), "--object"
+        if size(name) > 2 and same(slice(name, 0, 2), "z_")
+            return join "_", slice(name, 2, size(name))
+
+        return join "Lfn_", name
+
+    join "_", name
+
+# All calls in a freestanding object must resolve inside the module.
+# Otherwise a builtin like write could bind to an unrelated C function.
+fn check_object s: str
+    declared = table()
+    p = cell 0
+    while get(p) < size(s)
+        op = word s, p
+        if same op, "Function"
+            put declared, word(s, p), "yes"
+        if same(op, "String") or same(op, "Record") or same(op, "Field")
+            error "object requires scalar code", get(p)
+
+        line s, p
+        set p, get(p) + 1
+
+    set p, 0
+    while get(p) < size(s)
+        if same(word(s, p), "Call")
+            word s, p
+            word s, p
+            if size(lookup(declared, word(s, p))) == 0
+                error "object cannot call the Zop runtime", get(p)
+
+        line s, p
+        set p, get(p) + 1
+
 # Scan once to size the frame. Parameters and assignments share a slot
 # even across loop back edges. No temporary survives in a register.
 fn function s: str, p: Cell
@@ -281,10 +323,11 @@ fn function s: str, p: Cell
         last = get p
 
     emit ".p2align 2"
-    # Runtime internals must not interpose on system library symbols.
-    if size(name) < 3 or not same(slice(name, 0, 3), "rt_")
-        emit join(".globl _", name)
-    emit join("_", join(name, ":"))
+    symbol = assembly_name name
+    # Runtime internals and imported object functions stay private.
+    if byte(symbol, 0) == 95 and (size(name) < 3 or not same(slice(name, 0, 3), "rt_"))
+        emit join(".globl ", symbol)
+    emit join(symbol, ":")
 
     emit "    stp x29, x30, [sp, #-16]!"
     emit "    mov x29, sp"
@@ -316,7 +359,7 @@ fn function s: str, p: Cell
         set p, get(p) + 1
 
 # Private leaf operations for runtime.zop. The six process-local words
-# hold the arena cursor, remaining bytes, output pointer, size, limit and option.
+# hold the arena head, a reserved word, output pointer, size, limit and option.
 fn runtime_operations
     emit ".zerofill __DATA,__bss,Lstate,48,3"
     emit "_rt_state:"
@@ -355,6 +398,9 @@ fn runtime_operations
 fn main -> i64
     s = input()
     p = cell 0
+
+    if same option(), "--object"
+        check_object s
 
     emit ".text"
     if same option(), "--runtime"

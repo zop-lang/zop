@@ -58,18 +58,18 @@ reads the same checked stream and emits Darwin assembly.
 The instruction stream can expose a native lowering error. Both consumers
 still share source analysis. Keep independent examples with known answers
 and the wider-integer identity checks in [the integration
-suite](../../tests/bootstrap_tests.rs).
+suite](../../tests/oracles/driver.rs).
 
 ## Self-hosted frontend
 
-The [Zop frontend](self-hosting.md#mlir-boundary) writes MLIR to a separate
+For `run-mlir`, the [Zop frontend](self-hosting.md#mlir-boundary) sends MLIR to a separate
 native code generator. Its verified control-flow blocks and the Rust
 frontend's in-memory modules share one Cranelift translator. The translator
 borrows MLIR blocks and maps their values directly to Cranelift registers.
 
 ## Implemented bootstrap
 
-The current first-class MLIR layer emits an in-memory module with `func`,
+The pinned Rust compiler’s MLIR layer emits an in-memory module with `func`,
 `arith` and `cf.assert` operations for `i64` host functions. It verifies the
 module and runs a named scalar pipeline of canonicalization followed by
 common-subexpression elimination, enables verification within the pass manager,

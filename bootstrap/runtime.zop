@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Darwin ARM64 runtime. Only this trusted translation unit receives the
-# raw address operations and host calls. Objects live for the process.
+# raw address operations and host calls. The service releases each request arena.
 
 fn rt_allocate bytes: i64 -> i64
     if bytes <= 0
@@ -10,19 +10,27 @@ fn rt_allocate bytes: i64 -> i64
 
     state = rt_state()
     n = (bytes + 7) // 8 * 8
-    cursor = rt_word state
-    left = rt_word state + 8
-
-    if left < n
+    # Each zero-filled block links to its predecessor. The language server
+    # can release one complete generation without tracking individual values.
+    block = rt_word state
+    if block == 0 or rt_word(block + 16) < n
         left = 65536
         if n > left
             left = n
-        cursor = calloc 1, left
-        if cursor == 0
+
+        next = calloc 1, left + 24
+        if next == 0
             exit 2
 
-    rt_store state, cursor + n
-    rt_store state + 8, left - n
+        rt_store next, block
+        rt_store next + 8, next + 24
+        rt_store next + 16, left
+        rt_store state, next
+        block = next
+
+    cursor = rt_word block + 8
+    rt_store block + 8, cursor + n
+    rt_store block + 16, rt_word(block + 16) - n
     return cursor
 
 fn z_cell initial: i64 -> i64
@@ -154,6 +162,50 @@ fn z_lookup scope: i64, key: str -> str
 fn rt_interrupted -> bool
     return rt_errno() == 4
 
+# Stream protocols need to return a reply before stdin reaches EOF.
+fn z_read_chunk -> str
+    data = rt_allocate 8192
+    n = read 0, data, 8192
+    while n < 0 and rt_interrupted()
+        n = read 0, data, 8192
+
+    if n < 0
+        rt_die "stdin read failed"
+
+    return rt_text data, n
+
+fn z_flush
+    state = rt_state()
+    rt_send 1, rt_word(state + 16), rt_word(state + 24)
+    rt_store state + 24, 0
+
+fn z_char_code value: i64 -> str
+    if value < 0 or value > 1114111 or (value >= 55296 and value <= 57343)
+        rt_die "invalid Unicode scalar"
+
+    data = rt_allocate 4
+    if value < 128
+        rt_store_byte data, value
+        return rt_text data, 1
+
+    length = 2
+    prefix = 192
+    if value >= 2048
+        length = 3
+        prefix = 224
+    if value >= 65536
+        length = 4
+        prefix = 240
+
+    i = length - 1
+    while i > 0
+        rt_store_byte data + i, 128 + value % 64
+        value = value // 64
+        i = i - 1
+
+    rt_store_byte data, prefix + value
+    return rt_text data, length
+
 fn z_input -> str
     return rt_read 0, "stdin read failed"
 
@@ -255,5 +307,5 @@ fn main argc: i64, argv: i64 -> i64
     if status < 0 or status > 255
         rt_die "exit status out of range"
 
-    rt_send 1, rt_word(state + 16), rt_word(state + 24)
+    z_flush()
     return status

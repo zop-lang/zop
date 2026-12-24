@@ -140,16 +140,24 @@ jobs:
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
       - name: "Install LLVM 22"
-        run: "brew install llvm"
+        run: "brew install llvm@22 zstd"
         shell: "bash"
       - name: "Configure LLVM 22"
         run: |
-          llvm_prefix="$(brew --prefix llvm)"
+          llvm_prefix="$(brew --prefix llvm@22)"
           llvm_major="$($llvm_prefix/bin/llvm-config --version | cut -d. -f1)"
           test "$llvm_major" = "22"
           echo "LLVM_CONFIG_PATH=$llvm_prefix/bin/llvm-config" >> "$GITHUB_ENV"
           echo "MLIR_SYS_220_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
           echo "TABLEGEN_220_PREFIX=$llvm_prefix" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=$(brew --prefix zstd)/lib" >> "$GITHUB_ENV"
+        shell: "bash"
+      - name: "Bootstrap the pinned seed"
+        run: |
+          git fetch --no-tags --depth=1 origin "$(cat tools/seed-commit)"
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          RUSTUP_TOOLCHAIN=1.95.0 tools/recover.sh
+          tools/conformance/native.sh
         shell: "bash"
       - name: Install dist
         run: ${{ matrix.install_dist.run }}

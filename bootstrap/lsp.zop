@@ -1,0 +1,217 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# Stdio is the entire trust boundary. Document URIs are opaque map keys,
+# never paths to read, compile or execute.
+from lexer import at, cat
+from core.text import trim
+from json import field, decode, quote, last_change, integer, valid_integer
+from document import analyze, legend
+from index import end_of_line, following, navigate
+
+fn capabilities -> str
+    sync = "{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1}"
+    tokens = cat ",\"semanticTokensProvider\":{\"full\":true,\"legend\":", legend(), "}"
+    queries = ",\"documentSymbolProvider\":true,\"definitionProvider\":true,\"hoverProvider\":true}"
+
+    cat "{\"capabilities\":", cat(sync, tokens, queries), "}"
+
+fn send prefix: str, value: str
+    write "Content-Length: "
+    write number(size(prefix) + size(value) + 1)
+    write "\r\n\r\n"
+    write prefix
+    write value
+    write "}"
+    flush()
+
+fn respond id: str, result: str
+    send cat("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"result\":"), result
+
+fn reject id: str, code: i64, message: str
+    header = cat "{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"error\":"
+    send header, cat(cat("{\"code\":", number(code), ",\"message\":"), quote(message), "}")
+
+fn publish uri: str, version: str, issues: str
+    header = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":"
+    prefix = cat header, quote(uri), ",\"version\":"
+
+    send cat(prefix, version, ",\"diagnostics\":"), join(issues, "}")
+
+fn update docs: Map, method: str, params: str
+    doc = field params, "textDocument"
+    uri = decode field(doc, "uri")
+    version = field doc, "version"
+    key = join "version:", uri
+    current = lookup docs, key
+
+    if same method, "textDocument/didClose"
+        if size(current) > 0
+            put docs, key, ""
+            put docs, join("text:", uri), ""
+            put docs, join("symbols:", uri), ""
+            put docs, join("links:", uri), ""
+            put docs, join("tokens:", uri), ""
+            publish uri, current, "[]"
+        return
+
+    if not valid_integer(version, true)
+        return
+
+    source = ""
+    if same method, "textDocument/didOpen"
+        source = field doc, "text"
+    if same method, "textDocument/didChange"
+        if size(current) == 0 or integer(version) <= integer(current)
+            return
+
+        source = last_change field(params, "contentChanges")
+
+    if size(uri) > 0 and at(source, 0) == 34
+        issues = analyze docs, uri, decode(source), version
+        publish uri, version, issues
+
+fn request docs: Map, id: str, method: str, params: str
+    tokens = same method, "textDocument/semanticTokens/full"
+    symbols = same method, "textDocument/documentSymbol"
+    hover = same method, "textDocument/hover"
+
+    if not tokens and not symbols and not hover and not same(method, "textDocument/definition")
+        reject id, -32601, "method not found"
+        return
+
+    uri = decode field(field(params, "textDocument"), "uri")
+    if size(lookup(docs, join("version:", uri))) == 0
+        reject id, -32602, "document is not open"
+        return
+
+    if tokens
+        respond id, lookup(docs, join("tokens:", uri))
+        return
+    if symbols
+        respond id, lookup(docs, join("symbols:", uri))
+        return
+
+    pos = field params, "position"
+    line = field pos, "line"
+    col = field pos, "character"
+    if not valid_integer(line, false) or not valid_integer(col, false)
+        reject id, -32602, "invalid position"
+        return
+
+    respond id, navigate(docs, uri, integer(line), integer(col), hover)
+
+fn dispatch docs: Map, message: str, state: Cell -> bool
+    method = decode field(message, "method")
+    id = field message, "id"
+    if same method, "exit"
+        return false
+
+    if size(id) == 0
+        if get(state) == 1 and (same(method, "textDocument/didOpen") or same(method, "textDocument/didChange") or same(method, "textDocument/didClose"))
+            update docs, method, field(message, "params")
+        return true
+
+    if same(method, "initialize") and get(state) == 0
+        set state, 1
+        respond id, capabilities()
+        return true
+
+    if get(state) == 0
+        reject id, -32002, "server not initialized"
+        return true
+
+    if get(state) == 2
+        reject id, -32600, "server shut down"
+        return true
+
+    if same method, "shutdown"
+        set state, 2
+        respond id, "null"
+    else
+        request docs, id, method, field(message, "params")
+
+    true
+
+fn length_header text: str, start: i64 -> bool
+    key = "content-length:"
+    i = 0
+
+    while i < size(key)
+        c = at text, start + i
+        if c >= 65 and c <= 90
+            c = c + 32
+        if c != byte(key, i)
+            return false
+
+        i = i + 1
+
+    true
+
+# Consume only complete frames. A single read may split a Unicode scalar
+# or deliver multiple requests. Content-Length counts bytes, not characters.
+fn frame data: str, start: i64, body: Cell -> i64
+    i = start
+    length = -1
+
+    while i < size(data)
+        end = end_of_line data, i
+        next = following data, end
+        if end == size(data) or (at(data, end) == 13 and end + 1 == size(data))
+            return -1
+
+        if end == i
+            if length < 0
+                error "missing Content-Length", start
+            if size(data) - next < length
+                return -1
+
+            set body, next
+            return next + length
+
+        if length_header data, i
+            length = integer trim(slice(data, i + 15, end))
+
+        i = next
+
+    -1
+
+# Only the strings in state survive one call. The runtime can release all
+# token, scope, JSON and transport scratch allocations after step returns.
+fn step state: Map -> bool
+    pending = lookup state, "pending"
+    chunk = read_chunk()
+    if size(chunk) == 0
+        if size(pending) > 0
+            error "incomplete LSP message", size(pending)
+        return false
+
+    phase = cell 0
+    saved = lookup state, "phase"
+    if size(saved) > 0
+        set phase, integer(saved)
+
+    data = join pending, chunk
+    body = cell 0
+    start = 0
+    end = frame data, start, body
+    while end >= 0
+        if not dispatch(state, slice(data, get(body), end), phase)
+            if get(phase) != 2
+                error "exit before shutdown", start
+            return false
+
+        start = end
+        end = frame data, start, body
+
+    put state, "pending", slice(data, start, size(data))
+    put state, "phase", number(get(phase))
+    true
+
+fn main -> i64
+    state = table()
+    running = true
+    while running
+        running = step state
+
+    0

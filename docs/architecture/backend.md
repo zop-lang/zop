@@ -1,6 +1,10 @@
 # Backend
 
-The backend consumes restricted, verified Multi-Level Intermediate
+The [development driver](self-hosting.md#self-hosted-arm64-backend) emits
+Darwin ARM64 assembly directly from checked HIR. This page describes the
+independent optimization and JIT path preserved in the pinned seed.
+
+The reference backend consumes restricted, verified Multi-Level Intermediate
 Representation (MLIR) and translates it to Cranelift intermediate
 representation (CLIF). Cranelift then emits central processing unit (CPU)
 machine code. The separate [MLIR layer](ir.md) owns emission and transformation;
@@ -11,7 +15,7 @@ provides Rust access to MLIR.
 
 ## Self-hosted frontend
 
-The experimental frontend sends textual MLIR to `zop-codegen`. It verifies
+The explicit `run-mlir` path sends textual MLIR to `zop-codegen`. It verifies
 the module and uses the same Cranelift translator as the Rust compiler.
 The [native boundary](self-hosting.md#mlir-boundary) describes the
 additional control flow, runtime symbols and checked arithmetic.
@@ -34,8 +38,8 @@ guards for `i64` addition, subtraction, negation and multiplication.
 These guards survive removal of an unused result. The self-hosted frontend
 uses the checked operations described in the [native boundary](self-hosting.md#mlir-boundary).
 
-Compilation targets the current host. `zop mlir` prints verified MLIR and
-`zop object` writes a native object. Unsupported MLIR operations and types
+In the pinned Rust CLI, `zop mlir` prints verified MLIR and
+`zop object` writes a Cranelift object. Unsupported MLIR operations and types
 fail with structured diagnostics; the compiler does not switch backends.
 
 `zop javascript` lowers typed scalar high-level intermediate representation
