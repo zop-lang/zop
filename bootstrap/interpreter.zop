@@ -139,6 +139,9 @@ fn dispatch program: Program, name: str, args: Map, depth: i64 -> str
         write lookup(args, "0")
         return ""
 
+    if same name, "z_checked_step"
+        return number checked_step(decimal(lookup(args, "0")), decimal(lookup(args, "1")))
+
     if same name, "z_number"
         return number decimal(lookup(args, "0"))
     if same name, "z_size"

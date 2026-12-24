@@ -6,6 +6,10 @@ declared stable; before 1.0, each release documents its compatibility boundary.
 
 ## Unreleased
 
+- Write counted loops as `loop 0..n` or `loop i = start..stop step delta`.
+  Signed steps support reverse traversal. Use `break` and `continue` in
+  counted loops and `while`. Go to Definition follows the index.
+
 - Rebuild the Apple Silicon toolchain in Zop, including JavaScript emission
   and the language server. Use `zop` for native builds and `zop test` to
   require agreement with the interpreter and a successful exit.

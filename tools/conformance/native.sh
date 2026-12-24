@@ -23,6 +23,10 @@ zop="$tmp/seed/zop"
 "$zop" check examples/answer.zop
 "$zop" test tests/layout.zop
 "$zop" test tests/calls.zop
+"$zop" test tests/range.zop >"$tmp/count"
+printf '97531' | cmp - "$tmp/count"
+"$zop" test examples/loops.zop >"$tmp/loops"
+printf '...\n1357\n973\n' | cmp - "$tmp/loops"
 "$zop" build tests/protocol.zop -o "$tmp/transcript"
 "$tmp/transcript" | "$zop" lsp | "$tmp/transcript" verify
 "$zop" shadow examples/layout.zop >"$tmp/row"
@@ -45,6 +49,30 @@ reject() {
     test ! -s "$tmp/out"
     grep -Fq "$diagnostic" "$tmp/err" || { cat "$tmp/err" >&2; exit 1; }
 }
+
+printf 'fn main -> i64\n    loop i = 0..true\n        return 1\n\n    0\n' >"$tmp/type.zop"
+reject "expected i64" check "$tmp/type.zop"
+printf 'fn main -> i64\n    loop i = 0..2\n        i = 0\n\n    0\n' >"$tmp/index.zop"
+reject "cannot assign to a loop index" check "$tmp/index.zop"
+printf 'fn main -> i64\n    loop i = 0..2\n        write number(i)\n\n    i\n' >"$tmp/scope.zop"
+reject "unknown name" check "$tmp/scope.zop"
+
+for literal in 0 -0 +00; do
+    printf 'fn main -> i64\n    loop 0..4 step %s\n        return 1\n\n    0\n' "$literal" >"$tmp/zero.zop"
+    reject "loop step cannot be zero" check "$tmp/zero.zop"
+done
+for action in break continue; do
+    printf 'fn main -> i64\n    %s\n' "$action" >"$tmp/outside.zop"
+    reject "$action outside loop" check "$tmp/outside.zop"
+done
+
+# A dynamic zero traps before the first iteration, even on an empty range.
+printf 'fn main -> i64\n    write "buffered"\n    n = 0\n    loop 2..2 step n\n        return 1\n\n    0\n' >"$tmp/empty.zop"
+status=0
+"$zop" shadow "$tmp/empty.zop" >"$tmp/out" 2>"$tmp/err" || status=$?
+test "$status" = 101
+test ! -s "$tmp/out"
+grep -q '^zop: ZeroStep at byte ' "$tmp/err"
 
 for call in 'x=1, x=2' '1, x=2' 'missing=1, y=2' 'x=1, 2'; do
     printf 'fn f x: i64, y: i64 -> i64\n    x - y\nfn main -> i64\n    f %s\n' "$call" >"$tmp/bad.zop"

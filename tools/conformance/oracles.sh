@@ -35,7 +35,7 @@ cd "$root"
 cp -R .zop/lib "$tmp/"
 cp .zop/{zop,zopc,zop-as,zopi,runtime.o} "$tmp/"
 ln -s "$root/target/reference/.zop/zop-codegen" "$tmp/zop-codegen"
-for source in examples/{fibonacci,records,hello,library,layout,geometry/main,imports/main}.zop tests/{calls,layout}.zop; do
+for source in examples/{fibonacci,records,hello,library,layout,loops,geometry/main,imports/main}.zop tests/{calls,layout,range}.zop; do
     "$ZOP_NATIVE" test "$source" >"$tmp/native"
     "$tmp/zop" run-mlir "$source" >"$tmp/mlir"
     cmp "$tmp/native" "$tmp/mlir"

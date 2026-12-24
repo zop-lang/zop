@@ -86,11 +86,9 @@ fn affine shape: Profile, stride: Profile -> Layout
         message = join prefix, join(" differs from stride rank ", number(stride.rank))
         return rejected LayoutError.ShapeStrideRankMismatch, message
 
-    i = 0
-    while i < shape.rank
+    loop i = 0..shape.rank
         if axis(shape, i) < 0
             return rejected LayoutError.NegativeExtent, join("negative extent on axis ", number(i))
-        i = i + 1
 
     Layout shape, stride, table(), 0, Status(LayoutError.Ok, "")
 
@@ -199,15 +197,14 @@ fn evaluate layout: Layout, coordinate: Profile, output: Cell -> Status
         return Status LayoutError.CoordinateRankMismatch, message
 
     total = cell 0
-    i = 0
-    while i < coordinate.rank
+
+    loop i = 0..coordinate.rank
         if not accumulate(total, axis(coordinate, i), axis(layout.stride, i))
             return Status LayoutError.AffineEvaluationOverflow, "affine layout evaluation overflowed i64"
-        i = i + 1
 
     index = get total
-    i = 0
-    while i < layout.depth
+
+    loop i = 0..layout.depth
         key = number i
         offset = decimal lookup(layout.layers, join(key, ":offset"))
         if addition_overflows index, offset
@@ -222,7 +219,6 @@ fn evaluate layout: Layout, coordinate: Profile, output: Cell -> Status
         base = decimal lookup(layout.layers, join(key, ":base"))
         shift = decimal lookup(layout.layers, join(key, ":shift"))
         index = permute bits, base, shift, index
-        i = i + 1
 
     set output, index
     layout.status
@@ -238,9 +234,8 @@ fn slice_and_offset layout: Layout, selection: Selectors -> SliceResult
     shape = axes()
     stride = axes()
     delta = cell 0
-    i = 0
 
-    while i < selection.rank
+    loop i = 0..selection.rank
         selector = lookup selection.values, number(i)
         extent = axis layout.shape, i
         step = axis layout.stride, i
@@ -258,8 +253,6 @@ fn slice_and_offset layout: Layout, selection: Selectors -> SliceResult
             if not accumulate(delta, value, step)
                 failure = rejected LayoutError.SliceOffsetOverflow, "affine slice displacement overflowed i64"
                 return SliceResult failure, 0
-
-        i = i + 1
 
     if layout.depth == 0
         return SliceResult affine(shape, stride), get(delta)

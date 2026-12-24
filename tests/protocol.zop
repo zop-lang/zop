@@ -28,13 +28,19 @@ fn transcript
     send join(header, join(chunk, "\"}}}"))
     send "\"method\":\"initialized\",\"params\":{}"
     start = "\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"languageId\":\"zop\",\"version\":1,"
-    source = "## \\ud83e\\udd80\\r\\nfrom helper import twice\\r\\nfn main x: i64 -> i64\\r\\n    twice x\\r\\n"
+    source = "## \\ud83e\\udd80\\r\\nfrom helper import twice\\r\\nfn main x: i64 -> i64\\r\\n    twice x\\r\\n    loop x = 0..x\\r\\n        twice x\\r\\n    x\\r\\n"
     send join(start, join("\"uri\":\"file:///a.zop\",\"text\":\"", join(source, "\"}}")))
 
     query 2, "semanticTokens/full", ""
     query 3, "documentSymbol", ""
     pos = ",\"position\":{\"line\":3,\"character\":5}"
     query 4, "definition", pos
+
+    # Only the body sees the loop binding. The bound and the expression
+    # following the loop still refer to the function parameter.
+    query 11, "definition", ",\"position\":{\"line\":4,\"character\":16}"
+    query 12, "definition", ",\"position\":{\"line\":5,\"character\":14}"
+    query 13, "definition", ",\"position\":{\"line\":6,\"character\":4}"
 
     send join(start, "\"uri\":\"file:///helper.zop\",\"text\":\"fn twice n: i64 -> i64\\n    n * 2\\n\"}}")
     query 5, "definition", pos
@@ -89,6 +95,9 @@ fn verify text: str
     expect text, p, "\"data\":[0,0,5,10,2,"
     expect text, p, "\"name\":\"main\",\"kind\":12"
     expect text, p, "\"line\":1,\"character\":19"
+    expect text, p, "\"line\":2,\"character\":8"
+    expect text, p, "\"line\":4,\"character\":9"
+    expect text, p, "\"line\":2,\"character\":8"
     expect text, p, "\"diagnostics\":[]"
     expect text, p, "\"uri\":\"file:///helper.zop\""
     expect text, p, "\"value\":\"fn twice n: i64 -> i64\""

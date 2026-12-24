@@ -1,0 +1,87 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+fn bound calls: Cell, value: i64 -> i64
+    set calls, get(calls) * 10 + value
+
+    value
+
+fn first n: i64 -> i64
+    loop i = 0..n
+        return i
+
+    -1
+
+fn main -> i64
+    calls = cell 0
+    total = 0
+    i = 4
+
+    loop i = bound(calls, 1)..bound(calls, i) step bound(calls, 1)
+        loop j = 0..i
+            total = total + i + j
+
+    if i != 4 or total != 18 or get(calls) != 141
+        return 1
+
+    loop 0..-2
+        return 2
+    loop 4..4 step -1
+        return 3
+    loop 4..1
+        return 4
+    loop 1..4 step -2
+        return 5
+    if first(0) != -1 or first(3) != 0
+        return 6
+
+    digits = 0
+    step = -2
+    loop i = 9..0 step step
+        digits = digits * 10 + i
+    if digits != 97531
+        return 7
+
+    hits = 0
+    loop 0..3
+        loop k = -3..5 step 2
+            if k < 0
+                continue
+            if k > 1
+                break
+            hits = hits + k
+
+    if hits != 3
+        return 8
+
+    loop n = 9223372036854775806..9223372036854775807 step 3
+        if n != 9223372036854775806
+            return 9
+        total = total + 1
+
+    loop n = -9223372036854775807..-9223372036854775808 step -3
+        if n != -9223372036854775807
+            return 10
+        total = total + 1
+
+    count = 0
+    loop n = 9223372036854775807..-9223372036854775808 step -9223372036854775808
+        count = count + 1
+        if count == 2 and n != -1
+            return 11
+
+    if count != 2 or total != 20
+        return 12
+
+    turns = 0
+    while true
+        turns = turns + 1
+        if turns == 1
+            continue
+        break
+
+    if turns != 2
+        return 13
+
+    write number(digits)
+    0

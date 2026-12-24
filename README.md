@@ -66,6 +66,20 @@ tools/conformance/native.sh
 tools/conformance/check-web.sh
 ```
 
+## Count in either direction
+
+```zop
+fn main io: Io -> i64
+    loop i = 9..0 step -2
+        write io, number(i)
+
+    0
+```
+
+This prints `97531`. The stop is exclusive. With no step, the index advances
+by one. Use `loop 0..3` to repeat a block three times without naming an index.
+Try [loops.zop](examples/loops.zop) for `break` and `continue`.
+
 ## Pass I/O to a helper
 
 [This example](examples/imports/main.zop) selects one function from

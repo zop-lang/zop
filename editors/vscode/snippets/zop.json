@@ -19,6 +19,10 @@
     "prefix": "if",
     "body": ["if ${1:condition}", "    ${0:value}"]
   },
+  "Range loop": {
+    "prefix": "loop",
+    "body": ["loop ${1:i} = ${2:0}..${3:count}${4: step 1}", "    $0"]
+  },
   "While loop": {
     "prefix": "while",
     "body": ["while ${1:condition}", "    $0"]

@@ -216,6 +216,12 @@ fn value s: str, p: Cell, frame: Frame, op: str, dest: str
             load frame, word(s, p), argument(i)
             i = i + 1
 
+        if same(option(), "--object") and same(a, "z_checked_step")
+            emit "    cbnz x0, 1f"
+            emit "    brk #1"
+            emit "1:"
+            return
+
         emit join("    bl ", assembly_name(a))
         if same ty, "v"
             emit "    mov x0, #0"
@@ -293,7 +299,8 @@ fn check_object s: str
         if same(word(s, p), "Call")
             word s, p
             word s, p
-            if size(lookup(declared, word(s, p))) == 0
+            name = word s, p
+            if not same(name, "z_checked_step") and size(lookup(declared, name)) == 0
                 error "object cannot call the Zop runtime", get(p)
 
         line s, p

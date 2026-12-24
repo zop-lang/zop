@@ -1,0 +1,21 @@
+fn main io: Io -> i64
+    loop 0..3
+        write io, "."
+
+    write io, "\n"
+
+    loop i = 1..8 step 2
+        write io, number(i)
+
+    write io, "\n"
+
+    loop i = 9..0 step -2
+        if i == 5
+            continue
+        if i == 1
+            break
+
+        write io, number(i)
+
+    write io, "\n"
+    0

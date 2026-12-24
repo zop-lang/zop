@@ -74,3 +74,15 @@ test('named sibling imports use the Zop import scope', () => {
     assert.equal(tokens.get('from'), 'keyword.control.import.zop');
     assert.equal(tokens.get('import'), 'keyword.control.import.zop');
 });
+
+test('a signed step and a field access keep their own punctuation', () => {
+    const tokens = tokenize('loop i = shape.rank - 1..-1 step -2\n    continue\n    break');
+    assert.deepEqual(tokens.map(([text]) => text),
+        ['loop', 'i', '=', 'shape', '.', 'rank', '-', '1', '..', '-', '1', 'step', '-', '2', 'continue', 'break']);
+    const scopes = new Map(tokens);
+    for (const keyword of ['loop', 'step', 'continue', 'break']) {
+        assert.equal(scopes.get(keyword), 'keyword.control.zop');
+    }
+    assert.equal(scopes.get('..'), 'keyword.operator.zop');
+    assert.equal(new Map(tokenize('step = 2')).get('step'), 'variable.other.zop');
+});

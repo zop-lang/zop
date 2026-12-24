@@ -194,6 +194,7 @@ fn builtins -> Map
     builtin env, "z_write", "vs"
     builtin env, "z_error", "vsi"
     builtin env, "z_arithmetic_trap", "vib"
+    builtin env, "z_checked_step", "iii"
 
     builtin env, "z_number", "si"
     builtin env, "z_size", "is"
@@ -345,14 +346,21 @@ fn load env: Map, pos: i64, slot: str -> Value
 fn binary op: str, a: str, b: str -> str
     return join cat(op, " ", a), join(", ", b)
 
-fn branch test: str, yes: str, no: str
+# Comparisons already produce a branch predicate. Only materialized
+# word-sized booleans need a conversion back to i1 in MLIR.
+fn branch_if test: str, yes: str, no: str
     if hir()
         event cat(cat("Branch ", test, " "), yes, join(" ", no))
-        return
+    else
+        emit join(binary("cf.cond_br", test, yes), join(", ", no))
 
-    cond = join test, "_cond"
-    define cond, cat("arith.cmpi ne, ", test, ", %zero : i64")
-    emit join(binary("cf.cond_br", cond, yes), join(", ", no))
+fn branch test: str, yes: str, no: str
+    if not hir()
+        cond = join test, "_cond"
+        define cond, cat("arith.cmpi ne, ", test, ", %zero : i64")
+        test = cond
+
+    branch_if test, yes, no
 
 fn label name: str
     if hir()
@@ -621,12 +629,14 @@ fn primary s: str, p: Cell, env: Map, depth: i64 -> Value
 
     return value
 
-fn decimal token: str, start: i64 -> str
+fn magnitude token: str -> str
     i = 0
     while i + 1 < size(token) and byte(token, i) == 48
         i = i + 1
-    digits = slice token, i, size(token)
+    slice token, i, size(token)
 
+fn decimal token: str, start: i64 -> str
+    digits = magnitude token
     limit = "9223372036854775807"
     if size(digits) > size(limit)
         error "integer out of range", start
@@ -727,11 +737,18 @@ fn predicate op: BinaryOp -> str
 fn checked_suffix pos: i64 -> str
     return cat " {zop.checked, zop.offset = ", number(pos), " : i64} : i64"
 
-fn comparison pos: i64, op: BinaryOp, left: str, right: str -> str
-    name = join "%cmp", number(pos)
+fn comparison id: str, op: BinaryOp, left: str, right: str -> str
+    result = join "%", id
+    if hir()
+        operands = cat left, " ", right
+        event cat(cat(spelling(op), " ", result), " b ", operands)
+        return result
+
+    name = join "%cmp", id
     pred = cat "arith.cmpi ", predicate(op), ","
     define name, join(binary(pred, left, right), " : i64")
-    return cat "arith.extui ", name, " : i1 to i64"
+
+    name
 
 # Reject undefined division before MLIR can fold it. The product in a - b*q
 # may overflow even though the remainder fits, so only those intermediates wrap.
@@ -791,29 +808,30 @@ fn spelling op: BinaryOp -> str
     return ""
 
 fn lower_binary node: Binary -> Value
-    if hir()
-        head = cat spelling(node.op), " ", register(node.result)
-        operands = cat register(node.left), " ", register(node.right)
-        event cat(head, join(" ", node.result.ty), join(" ", operands))
-        return node.result
-
     a = register node.left
     b = register node.right
     pos = node.result.id.value
     op = node.op
 
+    if not numeric(op)
+        cond = comparison join("t", number(pos)), op, a, b
+        define register(node.result), cat("arith.extui ", cond, " : i1 to i64")
+        return node.result
+
+    if hir()
+        head = cat spelling(op), " ", register(node.result)
+        event cat(head, " i ", cat(a, " ", b))
+        return node.result
+
     if op == BinaryOp.FloorDivide or op == BinaryOp.FloorModulo
         define register(node.result), division(pos, op, a, b)
     else
-        if numeric op
-            instruction = "arith.muli"
-            if op == BinaryOp.CheckedAdd
-                instruction = "arith.addi"
-            if op == BinaryOp.CheckedSubtract
-                instruction = "arith.subi"
-            define register(node.result), join(binary(instruction, a, b), checked_suffix(pos))
-        else
-            define register(node.result), comparison(pos, op, a, b)
+        instruction = "arith.muli"
+        if op == BinaryOp.CheckedAdd
+            instruction = "arith.addi"
+        if op == BinaryOp.CheckedSubtract
+            instruction = "arith.subi"
+        define register(node.result), join(binary(instruction, a, b), checked_suffix(pos))
 
     return node.result
 
@@ -855,6 +873,9 @@ fn expression s: str, p: Cell, env: Map, minimum: i64, depth: i64 -> Value
     return left
 
 fn assignment s: str, p: Cell, env: Map, start: i64, name: str
+    if same lookup(env, join("index:", name)), "yes"
+        error "cannot assign to a loop index", start
+
     value = expression s, p, env, 1, 0
     t = value.ty
     if same t, "v"
@@ -879,6 +900,129 @@ fn final_if s: str, start: i64, depth: i64 -> bool
         next_line s, p
 
     return indent(s, p) < depth
+
+fn loop_scope env: Map, done: str, resume: str -> Map
+    locals = scope env
+    put locals, "loop:break", done
+    put locals, "loop:continue", resume
+
+    locals
+
+fn bound s: str, p: Cell, env: Map -> Value
+    pos = get p
+    value = expression s, p, env, 1, 0
+    require value.ty, "i", pos
+
+    value
+
+# Check before the first test, even on an empty interval. The expression
+# can have effects, so the increment must use this same saved value.
+fn stride s: str, p: Cell, env: Map, dots: i64 -> Value
+    pos = get p
+    if not accept(s, p, "step")
+        return constant dots, "i", "1"
+
+    start = get p
+    raw = bound s, p, env
+    digits = start
+    if at(s, digits) == 45 or at(s, digits) == 43
+        digits = skip s, digits + 1
+    end = token_end s, digits
+    if digit(at(s, digits)) and get(p) == skip(s, end)
+        if same magnitude(slice(s, digits, end)), "0"
+            error "loop step cannot be zero", start
+
+        return raw
+
+    offset = constant pos, "i", number(start)
+    result = Value ValueId(pos + 1), "i"
+    if hir()
+        args = cat register(raw), " ", register(offset)
+        event cat("Call ", register(result), join(" i z_checked_step ", args))
+    else
+        args = cat register(raw), ", ", register(offset)
+        define register(result), cat("func.call @z_checked_step(", args, ") : (i64, i64) -> i64")
+
+    result
+
+# A stride that crosses the signed limit also crosses the exclusive stop.
+# Check the last representable starting point before doing checked addition.
+fn guard_advance env: Map, id: str, pos: i64, current: Value, delta: Value, ascending: str, done: str
+    up = join "^up", id
+    down = join "^down", id
+    advance = join "^advance", id
+    branch_if ascending, up, down
+
+    label up
+    high = constant pos, "i", "9223372036854775807"
+    ceiling = lower_binary check_binary(env, pos + 1, BinaryOp.CheckedSubtract, high, delta)
+    branch_if comparison(join("up", id), BinaryOp.LessEqual, register(current), register(ceiling)), advance, done
+
+    label down
+    low = constant pos + 2, "i", "-9223372036854775808"
+    floor = lower_binary check_binary(env, pos + 3, BinaryOp.CheckedSubtract, low, delta)
+    branch_if comparison(join("down", id), BinaryOp.GreaterEqual, register(current), register(floor)), advance, done
+
+    label advance
+
+fn range_loop s: str, p: Cell, env: Map, start: i64, depth: i64
+    # Only a leading identifier followed by '=' introduces a binding.
+    name = "loop:index"
+    index = get p
+    after = skip s, token_end(s, index)
+    if letter(at(s, index)) and same(peek(s, cell(after)), "=")
+        name = join "v_", identifier(s, p)
+        expect s, p, "="
+
+    first = bound s, p, env
+    dots = get p
+    expect s, p, ".."
+    stop = bound s, p, env
+    step_pos = get p
+    explicit = same(peek(s, p), "step")
+    delta = stride s, p, env, dots
+
+    # The loop, step and '..' tokens supply distinct byte offsets for
+    # synthetic values. No expression in the body can reuse their IDs.
+    ascending = ""
+    id = number start
+    if explicit
+        zero = constant step_pos + 2, "i", "0"
+        ascending = comparison join("ascending", id), BinaryOp.Greater, register(delta), register(zero)
+
+    end_pos = get p
+    end_line s, p
+
+    test = join "^loop", id
+    body = join "^body", id
+    done = join "^done", id
+    resume = join "^resume", id
+    locals = loop_scope env, done, resume
+    slot = allocate locals, name, start, "i"
+    put locals, join("index:", name), "yes"
+    store register(first), slot
+    jump test
+
+    label test
+    current = load locals, dots + 1, slot
+    if explicit
+        branch_if ascending, join("^forward", id), join("^reverse", id)
+        label join("^reverse", id)
+        branch_if comparison(join("above", id), BinaryOp.Greater, register(current), register(stop)), body, done
+        label join("^forward", id)
+    branch_if comparison(join("below", id), BinaryOp.Less, register(current), register(stop)), body, done
+
+    label body
+    if not block(s, p, locals, depth, false)
+        jump resume
+
+    label resume
+    if explicit
+        guard_advance locals, id, start, current, delta, ascending, done
+    next = lower_binary check_binary(locals, end_pos, BinaryOp.CheckedAdd, current, delta)
+    store register(next), slot
+    jump test
+    label done
 
 fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
     start = get p
@@ -913,6 +1057,20 @@ fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
         label done
         return false
 
+    if accept s, p, "loop"
+        range_loop s, p, env, start, depth
+        return false
+
+    if same(peek(s, p), "break") or same(peek(s, p), "continue")
+        action = take s, p
+        dest = lookup env, join("loop:", action)
+        if size(dest) == 0
+            error join(action, " outside loop"), start
+
+        end_line s, p
+        jump dest
+        return true
+
     if accept s, p, "while"
         test = join "^loop", id
         body = join "^body", id
@@ -925,7 +1083,7 @@ fn statement s: str, p: Cell, env: Map, depth: i64, tail: bool -> bool
         branch register(cond), body, done
 
         label body
-        if not block(s, p, scope(env), depth, false)
+        if not block(s, p, loop_scope(env, done, test), depth, false)
             jump test
         label done
         return false

@@ -14,7 +14,7 @@ fn answer -> i64
 
 Syntax highlighting works while you type, including in incomplete files and
 fenced Zop examples in `##` documentation. Use `fn`, `main`, `type`, `cases`,
-`if`, `while` or `doc` in the snippet picker. Zop defaults to four spaces.
+`if`, `loop`, `while` or `doc` in the snippet picker. Zop defaults to four spaces.
 
 To use a separate language server, set `zop.server.path` in **User Settings**
 to its absolute path and reload the window. The extension ignores paths in

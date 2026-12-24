@@ -99,6 +99,12 @@ forward calls, recursion, `if`/`else`, `while`, short-circuit booleans,
 explicit returns and final value expressions. Use spaces for indentation
 and one statement per line.
 
+[Counted loops](language.md#counted-loops) use `loop 0..limit` or
+`loop i = start..stop step delta`. The frontend lowers them to ordinary
+branches, comparisons and checked integer operations. The interpreter
+and native tools share the zero-step check. Freestanding objects trap
+in hardware. General iterators, `zip` and JavaScript loop lowering remain open.
+
 `i64` arithmetic includes `+`, `-`, `*`, `//` and `%`. The last two
 operators round the quotient down and give a nonzero remainder the
 divisor's sign. Overflow and invalid division trap at runtime. Compile-time

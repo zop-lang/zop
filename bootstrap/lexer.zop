@@ -56,6 +56,8 @@ fn token_end s: str, start: i64 -> i64
 
     if (c == 60 or c == 62 or c == 61 or c == 33) and at(s, i) == 61
         return i + 1
+    if c == 46 and at(s, i) == 46
+        return i + 1
     if c == 47 and at(s, i) == 47
         return i + 1
     if c == 45 and at(s, i) == 62
@@ -114,6 +116,8 @@ fn reserved name: str -> bool
         return true
 
     if same(name, "if") or same(name, "else") or same(name, "while") or same(name, "return")
+        return true
+    if same(name, "loop") or same(name, "break") or same(name, "continue")
         return true
     if same(name, "for") or same(name, "in") or same(name, "on") or same(name, "and") or same(name, "or")
         return true
