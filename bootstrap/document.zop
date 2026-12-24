@@ -74,6 +74,11 @@ fn builtin name: str -> bool
 fn callable name: str -> bool
     same(name, "fn") or same(name, "kn")
 
+# "step" remains a normal identifier outside the stride clause.
+fn step_after previous: str -> bool
+    c = at previous, 0
+    same(previous, ")") or digit(c) or (letter(c) and not same(previous, "loop"))
+
 fn binding doc: Document, line: Line, env: Map, start: i64, name: str, previous: str, receiver: str -> str
     if builtin name
         return "2"
@@ -82,6 +87,11 @@ fn binding doc: Document, line: Line, env: Map, start: i64, name: str, previous:
 
     next = spaces doc.text, start + size(name)
     c = at doc.text, next
+    if same(previous, "loop") and c == 61
+        return join "5", number(start)
+    if same(line.head, "loop") and same(name, "step") and step_after(previous) and next < line.end
+        return "1"
+
     global = lookup doc.globals, name
     if same line.head, "from"
         if same(previous, "from") or same(previous, ".")
@@ -181,7 +191,7 @@ fn scan doc: Document, line: Line, env: Map
                 name_token doc, line, env, i, col, value, previous, receiver
             if digit c
                 token doc, line.row, col, end - i, "8", 0
-            if operator c
+            if operator(c) or same(value, "..")
                 token doc, line.row, col, end - i, "11", 0
             if not letter(c) and not digit(c) and not operator(c) and not punctuation(c)
                 problem doc, line, i, "L0001", "unrecognized character"
@@ -234,7 +244,7 @@ fn check_layout doc: Document, line: Line
         return
 
     head = line.head
-    required = same(head, "if") or same(head, "else") or same(head, "while")
+    required = same(head, "if") or same(head, "else") or same(head, "while") or same(head, "loop")
     if depth == 0
         if callable(head) or same(head, "type")
             i = spaces text, line.first + size(head)
@@ -259,6 +269,8 @@ type Cursor
 
 fn layout doc: Document, cursor: Cursor, env: Map, indent: i64, owner: str
     text = doc.text
+    index = -1
+
     while get(cursor.offset) < size(text)
         start = get cursor.offset
         first = spaces text, start
@@ -271,7 +283,11 @@ fn layout doc: Document, cursor: Cursor, env: Map, indent: i64, owner: str
         if code and depth < indent
             return
         if code and depth > indent and depth <= 256
-            layout doc, cursor, scope(env), depth, owner
+            child = scope env
+            if index >= 0
+                put child, word(text, index), join("5", number(index))
+
+            layout doc, cursor, child, depth, owner
         else
             if code and depth == 0
                 env = table()
@@ -282,6 +298,13 @@ fn layout doc: Document, cursor: Cursor, env: Map, indent: i64, owner: str
             line = Line row, start, first, end, head, owner
             if code
                 check_layout doc, line
+                # The range expression can still reference an outer name.
+                # Introduce the index only when entering the indented body.
+                index = -1
+                if same head, "loop"
+                    candidate = spaces text, first + size(head)
+                    if letter(at(text, candidate)) and at(text, spaces(text, token_end(text, candidate))) == 61
+                        index = candidate
 
             scan doc, line, env
             set cursor.offset, following(text, end)

@@ -281,6 +281,15 @@ fn z_error message: str, offset: i64
     rt_diagnostic "\n"
     exit 1
 
+fn z_checked_step delta: i64, offset: i64 -> i64
+    if delta == 0
+        rt_diagnostic "zop: ZeroStep at byte "
+        rt_diagnostic z_number(offset)
+        rt_diagnostic "\n"
+        exit 101
+
+    delta
+
 # An arithmetic trap exits before buffered output is published. The driver
 # distinguishes this diagnostic from an ordinary return of 101.
 fn z_arithmetic_trap offset: i64, zero: bool

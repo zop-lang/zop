@@ -380,9 +380,44 @@ pattern matching or `catch`, not an unchecked assignment. Tensor values do not
 implicitly destructure into elements or axis views; source uses indexing and
 slicing so symbolic extents never become an implicit number of bindings.
 
+## Counted loops
+
+The [original notes](../history/whitepaper.txt#L142) use `loop 0..x.len`.
+Leave out the index when only the number of repetitions matters. Bind a
+read-only index with `=` when the body needs its value.
+
+```zop
+loop 0..3
+    write io, "."
+
+loop i = 0..shape.rank
+    visit axis(shape, i)
+
+loop i = 9..0 step -2
+    write io, number(i)
+```
+
+The start is inclusive and the stop is exclusive. The default step is
+`1`. A positive step runs while the index is below the stop. A negative
+step runs while it is above the stop. The last example visits 9, 7, 5, 3
+and 1. To include zero in a descending loop, use `loop i = 9..-1 step -1`.
+A step pointing away from the stop gives an empty loop.
+
+The native frontend checks the start, stop and step as `i64` and evaluates
+them once, left to right, before the index enters scope. A literal `step 0`
+is a compile error. A computed zero traps with `ZeroStep` before the first
+iteration, even for an empty interval. Crossing the signed integer limit
+ends iteration without constructing an out-of-range index. Arithmetic in
+the body still traps on overflow.
+
+`break` leaves the innermost loop. `continue` advances a counted loop or
+retests a `while` condition. Use `while` when the bound changes as work
+arrives. See the [runnable example](../../examples/loops.zop).
+
 ## Iteration and zip
 
-A loop over several iterables uses the ordinary `zip` callable explicitly:
+The following iterable forms are planned. Counted loops use `loop`.
+A loop over several iterables uses the ordinary `zip` callable explicitly.
 
 ```zop
 for left, right in zip(lefts, rights)

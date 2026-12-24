@@ -368,7 +368,7 @@ invariant test compares every residual coordinate with its parent coordinate:
 ```text
 residual, engine_delta = slice_and_offset((1, free), parent)
 
-for column in range(4):
+loop column = 0..4
     assert engine_delta + residual(column) == parent(1, column)
 ```
 
@@ -396,7 +396,7 @@ test "coalescing preserves integral evaluation"
     flat = nested.coalesce()
     expect equal(flat, Layout shape=12, stride=1)
 
-    for index in range(12)
+    loop index = 0..12
         expect equal(flat(index), nested(index))
 ```
 
@@ -418,7 +418,7 @@ test "composition combines coordinate maps"
         stride=(8, 2),
     ))
 
-    for index in range(inner.size)
+    loop index = 0..inner.size
         expect equal(result(index), outer(inner(index)))
 ```
 

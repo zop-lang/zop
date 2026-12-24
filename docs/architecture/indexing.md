@@ -316,7 +316,7 @@ helper and does not allocate or inspect element data.
 Chunking therefore needs no manual `min`:
 
 ```zop
-for start in range(0, values.numel(), step=tile)
+loop start = 0..values.numel() step tile
     chunk = values[start:start + tile]
 ```
 

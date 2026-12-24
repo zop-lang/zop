@@ -13,12 +13,12 @@
 ["type" "case" "distinct"] @keyword.type
 ["mut" "give"] @keyword.modifier
 ["if" "else"] @keyword.conditional
-["for" "in" "while"] @keyword.repeat
+["loop" "step" "break" "continue" "for" "in" "while"] @keyword.repeat
 ["fail" "fails" "with" "try" "to" "catch"] @keyword.exception
 "return" @keyword.return
 ["and" "or" "not"] @keyword.operator
 
-["+" "-" "*" "/" "//" "%" "@" "=" "==" "!=" "<" ">" "<=" ">=" "->"] @operator
+[".." "+" "-" "*" "/" "//" "%" "@" "=" "==" "!=" "<" ">" "<=" ">=" "->"] @operator
 ["." "," ":"] @punctuation.delimiter
 ["(" ")" "[" "]"] @punctuation.bracket
 

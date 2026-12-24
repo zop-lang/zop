@@ -64,13 +64,14 @@
         "2": { "name": "constant.other.enum.zop" }
       }
     },
-    { "match": "\\b(if|else|return|while|for|in|on|try|to|catch|fails|fail|with)\\b", "name": "keyword.control.zop" },
+    { "match": "\\b(if|else|return|while|loop|break|continue|for|in|on|try|to|catch|fails|fail|with)\\b", "name": "keyword.control.zop" },
+    { "match": "(?<=[a-zA-Z_0-9)]\\s)step\\b(?=\\s+[^=\\s])", "name": "keyword.control.zop" },
     { "match": "\\b(mut|give|known|distinct)\\b", "name": "storage.modifier.zop" },
     { "match": "\\b(true|false)\\b", "name": "constant.language.boolean.zop" },
     { "match": "\\b(and|or|not)\\b", "name": "keyword.operator.logical.zop" },
     { "match": "[0-9]+\\.[0-9]+(?:[eE][+-]?[0-9]+)?", "name": "constant.numeric.float.zop" },
     { "match": "[0-9]+", "name": "constant.numeric.integer.zop" },
-    { "match": "->|//|[!=<>]=|[+*/%@=<>-]", "name": "keyword.operator.zop" },
+    { "match": "\\.\\.|->|//|[!=<>]=|[+*/%@=<>-]", "name": "keyword.operator.zop" },
     { "match": "[()]|\\[|\\]", "name": "punctuation.section.group.zop" },
     { "match": "[,:.]", "name": "punctuation.separator.zop" },
     { "match": "[{};]", "name": "invalid.illegal.zop" },
@@ -79,7 +80,7 @@
     { "match": "\\b(bool|str|int|[iu](8|16|32|64)|f(16|32|64))\\b", "name": "storage.type.zop" },
     { "match": "[A-Z][A-Za-z_0-9]*", "name": "entity.name.type.zop" },
     {
-      "match": "[a-z_][A-Za-z_0-9]*(?=\\(|\\s+(?!(?:and|or|in|on|catch)\\b)[A-Za-z_0-9\"(])",
+      "match": "[a-z_][A-Za-z_0-9]*(?=\\(|\\s+(?!(?:and|or|in|on|step|catch)\\b)[A-Za-z_0-9\"(])",
       "name": "entity.name.function.call.zop"
     },
     { "match": "(?<=\\.)[A-Za-z_][A-Za-z_0-9]*", "name": "variable.other.property.zop" },
