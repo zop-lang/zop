@@ -5,13 +5,11 @@ Representation (MLIR) optimizes tensor programs. Cranelift generates central
 processing unit (CPU) machine code for both just-in-time (JIT) execution and
 ahead-of-time (AOT) artifacts.
 
-> **Status:** This directory defines the target architecture. The Rust
-> bootstrap now reaches verified MLIR, Cranelift JIT execution, and native
-> object emission for `i64` scalar host functions. It also emits deterministic
-> ECMAScript modules for a restricted scalar subset. Browser objects, tensor
-> lowering, ownership, effects, graphics processing
-> unit (GPU) code generation and production cutover remain open. A separate
-> [experimental compiler](self-hosting.md) self-hosts through MLIR and Cranelift.
+> The diagram describes the target architecture. The [current development
+> toolchain](self-hosting.md) consumes checked HIR in a Zop interpreter and a
+> Darwin ARM64 emitter. The scalar JavaScript path still has its own checker.
+> The pinned compiler supplies MLIR verification and Cranelift comparisons.
+> GPU code generation, ownership, effects and production cutover remain open.
 
 ## Compilation pipeline
 

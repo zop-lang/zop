@@ -17,6 +17,14 @@ flowchart LR
 
 ## Implemented bootstrap
 
+The [Zop frontend](../../bootstrap/compiler.zop) shares the
+[lexer](../../bootstrap/lexer.zop) with JavaScript and editor tooling.
+Its native path resolves declarations before bodies, checks types and streams
+[typed operations](ir.md#scalar-hir-in-zop) in evaluation order. See the
+[implemented subset](self-hosting.md#current-subset).
+
+### Pinned Rust reference
+
 The lexer emits logical newlines plus `Indent` and `Dedent` tokens. It rejects
 leading tabs, invalid dedents, unmatched delimiters, braces, and semicolons.
 `#` starts a comment outside a string and continues through the physical line.

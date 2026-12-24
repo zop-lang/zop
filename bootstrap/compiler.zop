@@ -1,6 +1,8 @@
 # Copyright (c) 2024-2026 Windsor Nguyen.
 # SPDX-License-Identifier: Apache-2.0
 
+from lexer import at, digit, letter, skip, next_line, indent, token_end, peek, take, accept, expect, end_line, reserved, identifier, cat, precedence
+
 # Each expression produces a typed value before native lowering. The source
 # byte offset is a stable identity within a single-file module.
 type ValueId distinct i64
@@ -83,139 +85,6 @@ fn check_binary env: Map, pos: i64, op: BinaryOp, left: Value, right: Value -> B
 fn register value: Value -> str
     return join "%t", number(value.id.value)
 
-# A two-pass Zop compiler. The first pass collects signatures so the
-# second can check forward calls and mutual recursion before emitting MLIR.
-
-fn at s: str, i: i64 -> i64
-    if i >= size(s)
-        return -1
-
-    return byte s, i
-
-fn digit c: i64 -> bool
-    return c >= 48 and c <= 57
-
-fn letter c: i64 -> bool
-    return c == 95 or (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
-
-fn skip s: str, i: i64 -> i64
-    while at(s, i) == 32 or at(s, i) == 13
-        i = i + 1
-
-    if at(s, i) == 35
-        while i < size(s) and byte(s, i) != 10
-            i = i + 1
-
-    return i
-
-fn next_line s: str, p: Cell
-    i = skip s, get(p)
-    while at(s, i) == 10
-        i = skip s, i + 1
-
-    set p, i
-
-fn indent s: str, p: Cell -> i64
-    i = get p
-    if i == size(s)
-        return -1
-
-    while i > 0 and byte(s, i - 1) == 32
-        i = i - 1
-
-    return get(p) - i
-
-fn token_end s: str, start: i64 -> i64
-    c = at s, start
-    if c == -1
-        return start
-
-    i = start + 1
-    if letter c
-        while letter(at(s, i)) or digit(at(s, i))
-            i = i + 1
-
-    if digit c
-        while digit at(s, i)
-            i = i + 1
-
-    if (c == 60 or c == 62 or c == 61 or c == 33) and at(s, i) == 61
-        return i + 1
-    if c == 47 and at(s, i) == 47
-        return i + 1
-    if c == 45 and at(s, i) == 62
-        return i + 1
-
-    if c == 34
-        while at(s, i) != 34
-            if at(s, i) < 32
-                error "invalid string literal", start
-
-            if at(s, i) == 92
-                i = i + 1
-                ch = at s, i
-                if ch != 34 and ch != 92 and ch != 110 and ch != 114 and ch != 116
-                    error "invalid escape", i
-            i = i + 1
-        return i + 1
-
-    return i
-
-fn peek s: str, p: Cell -> str
-    i = get p
-    return slice s, i, token_end(s, i)
-
-fn take s: str, p: Cell -> str
-    token = peek s, p
-    if size(token) == 0
-        error "unexpected end of file", get(p)
-
-    set p, skip(s, get(p) + size(token))
-    return token
-
-fn accept s: str, p: Cell, word: str -> bool
-    if same peek(s, p), word
-        take s, p
-        return true
-
-    return false
-
-fn expect s: str, p: Cell, word: str
-    if not accept(s, p, word)
-        error join("expected ", word), get(p)
-
-fn end_line s: str, p: Cell
-    if get(p) < size(s) and at(s, get(p)) != 10
-        error "expected end of line", get(p)
-
-    next_line s, p
-
-fn reserved name: str -> bool
-    if same(name, "from") or same(name, "import")
-        return true
-    if same(name, "type") or same(name, "case") or same(name, "distinct")
-        return true
-    if same(name, "fn") or same(name, "kn") or same(name, "mut") or same(name, "give")
-        return true
-
-    if same(name, "if") or same(name, "else") or same(name, "while") or same(name, "return")
-        return true
-    if same(name, "for") or same(name, "in") or same(name, "on") or same(name, "and") or same(name, "or")
-        return true
-
-    if same(name, "true") or same(name, "false") or same(name, "not")
-        return true
-    if same(name, "try") or same(name, "to") or same(name, "catch") or same(name, "fail") or same(name, "fails") or same(name, "with")
-        return true
-
-    return same(name, "i64") or same(name, "str") or same(name, "bool") or same(name, "Cell") or same(name, "Map") or same(name, "Io")
-
-fn identifier s: str, p: Cell -> str
-    if not letter(at(s, get(p))) or reserved(peek(s, p))
-        error "expected identifier", get(p)
-
-    return take s, p
-
 # Result and parameter types retain their nominal identities even when
 # two signatures have the same machine-word calling convention.
 fn result_type t: str -> str
@@ -247,7 +116,7 @@ fn builtin env: Map, name: str, sig: str
 # Only the trusted runtime translation unit uses system symbols and raw
 # addresses. User calls always resolve in the separate z_ namespace.
 fn runtime -> bool
-    return same(option(), "--runtime") or same(option(), "--driver")
+    return same(option(), "--runtime") or same(option(), "--driver") or same(option(), "--service-runtime")
 
 fn symbol name: str -> str
     if runtime()
@@ -282,7 +151,13 @@ fn runtime_builtins -> Map
         builtin env, "getrlimit", "iii"
         builtin env, "setrlimit", "iii"
     else
-        builtin env, "z_main", "i"
+        if same option(), "--service-runtime"
+            # The editor service owns a separate arena per incoming chunk.
+            builtin env, "z_step", "bi"
+            builtin env, "free", "vi"
+            put env, "link:z_main", "rt_service"
+        else
+            builtin env, "z_main", "i"
 
     builtin env, "rt_state", "i"
     builtin env, "rt_word", "ii"
@@ -313,6 +188,9 @@ fn builtins -> Map
     env = table()
     builtin env, "z_option", "s"
     builtin env, "z_input", "s"
+    builtin env, "z_read_chunk", "s"
+    builtin env, "z_flush", "v"
+    builtin env, "z_char_code", "si"
     builtin env, "z_write", "vs"
     builtin env, "z_error", "vsi"
     builtin env, "z_arithmetic_trap", "vib"
@@ -387,14 +265,15 @@ fn require actual: str, wanted: str, pos: i64
             error "expected no result", pos
         error join("expected ", typename(wanted)), pos
 
-fn cat a: str, b: str, c: str -> str
-    return join a, join(b, c)
-
 # The byte offset is unique within a module. Distinct prefixes separate
 # source values, local slots and control-flow labels at the same offset.
 # The interpreter consumes the checked stream. It never parses MLIR.
+fn object_mode -> bool
+    same(option(), "--object-hir") or same(option(), "--object-bundle-hir")
+
 fn hir -> bool
-    return same(option(), "--emit-hir") or same(option(), "--bundle-hir") or runtime()
+    mode = option()
+    return object_mode() or same(mode, "--emit-hir") or same(mode, "--bundle-hir") or same(mode, "--module-hir") or same(mode, "--module-bundle-hir") or runtime()
 
 fn mlir text: str
     if not hir()
@@ -511,20 +390,6 @@ fn string_value start: i64 -> Value
     define addr, cat("llvm.ptrtoint ", ptr, " : !llvm.ptr to i64")
     return temporary start, "s", cat("func.call @z_literal(", addr, ") : (i64) -> i64")
 
-fn precedence op: str -> i64
-    if same op, "or"
-        return 1
-    if same op, "and"
-        return 2
-    if same(op, "==") or same(op, "!=") or same(op, "<") or same(op, "<=") or same(op, ">") or same(op, ">=")
-        return 3
-    if same(op, "+") or same(op, "-")
-        return 4
-    if same(op, "*") or same(op, "//") or same(op, "%")
-        return 5
-
-    return 0
-
 fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
     name = linked env, symbol(slice(s, start, token_end(s, start)))
     result = lookup env, name
@@ -539,11 +404,11 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
     i = 1
     wanted = lookup env, argument(name, i)
     has_argument = parens
-    if same lookup(env, "io:entry"), "yes"
+    if same(lookup(env, "io:entry"), "yes") and not (same(name, "z_error") and same(lookup(env, "module:name"), "core.number"))
         if same name, "z_main"
             error "only process entry can supply Io", start
 
-        if same(name, "z_write") or same(name, "z_input") or same(name, "z_option") or same(name, "z_error") or same(name, "z_arithmetic_trap")
+        if same(name, "z_write") or same(name, "z_read_chunk") or same(name, "z_flush") or same(name, "z_input") or same(name, "z_option") or same(name, "z_error") or same(name, "z_arithmetic_trap")
             # Check the capability before erasing it at the runtime ABI.
             capability = expression s, p, env, 1, depth + 1
             require capability.ty, "o", start
@@ -554,21 +419,49 @@ fn call s: str, p: Cell, env: Map, start: i64, depth: i64 -> Value
     if not has_argument and size(wanted) == 0
         error "expected () after function name", start
 
+    # Evaluate in source order. Only reorder the resulting registers when
+    # forming the call, so a label cannot move an effect past another one.
+    values = table()
+    named = false
     while size(wanted) > 0
         if i > 1
             expect s, p, ","
-            code = join code, ", "
-            params = join params, ", "
+
+        slot = argument name, i
+        pos = get p
+        label = peek s, p
+        if letter(at(s, pos)) and same(peek(s, cell(skip(s, pos + size(label)))), "=")
+            take s, p
+            take s, p
+            named = true
+            slot = lookup env, cat(name, ":label:", label)
+            if size(slot) == 0
+                error "unknown argument label", pos
+        else
+            if named
+                error "positional argument follows a named argument", pos
+
+        if size(lookup(values, slot)) > 0
+            error "duplicate argument", pos
 
         arg = expression s, p, env, 1, depth + 1
-        require arg.ty, wanted, start
-        if hir()
-            operands = cat operands, " ", register(arg)
-        code = join code, register(arg)
-        params = join params, "i64"
+        require arg.ty, lookup(env, slot), start
+        put values, slot, register(arg)
 
         i = i + 1
         wanted = lookup env, argument(name, i)
+
+    j = 1
+    while j < i
+        if j > 1
+            code = join code, ", "
+            params = join params, ", "
+
+        operand = lookup values, argument(name, j)
+        operands = cat operands, " ", operand
+        code = join code, operand
+        params = join params, "i64"
+        j = j + 1
 
     if parens
         expect s, p, ")"
@@ -1109,12 +1002,16 @@ fn function s: str, p: Cell, globals: Map, registry: Map, declare: bool
     while letter at(s, get(p))
         id = number get(p)
         arg = join "%a", id
-        param = join "v_", identifier(s, p)
+        label = identifier s, p
+        param = join "v_", label
         if size(lookup(env, param)) > 0
             error "duplicate parameter", get(p)
 
         expect s, p, ":"
         t = kind s, p, env
+        if object_mode() and not same(t, "i")
+            error "object requires i64 parameters", pos
+
         slot = join "%slot", id
         put env, param, slot
         put env, slot, t
@@ -1130,6 +1027,7 @@ fn function s: str, p: Cell, globals: Map, registry: Map, declare: bool
         count = count + 1
         if declare
             put registry, argument(name, count), t
+            put registry, cat(name, ":label:", label), argument(name, count)
 
         if size(params) > 0
             params = join params, ", "
@@ -1145,6 +1043,8 @@ fn function s: str, p: Cell, globals: Map, registry: Map, declare: bool
     result = "v"
     if accept s, p, "->"
         result = kind s, p, env
+    if object_mode() and not same(result, "i")
+        error "object requires an i64 result", pos
     end_line s, p
 
     if declare
@@ -1213,6 +1113,10 @@ fn library index: i64 -> str
         return "std.mem"
     if index == 3
         return "std.io"
+    if index == 4
+        return "core.layout"
+    if index == 5
+        return "core.number"
 
     return ""
 
@@ -1425,12 +1329,13 @@ fn main -> i64
 
         return 0
 
-    bundle = same(mode, "--bundle-hir") or same(mode, "--bundle-mlir")
+    bundle = same(mode, "--object-bundle-hir") or same(mode, "--bundle-hir") or same(mode, "--bundle-mlir") or same(mode, "--module-bundle-hir") or same(mode, "--module-bundle-mlir")
+    standalone = object_mode() or same(mode, "--module-hir") or same(mode, "--module-mlir") or same(mode, "--module-bundle-hir") or same(mode, "--module-bundle-mlir")
     files = input()
     if same mode, "--imports"
         imports files, cell(0), table()
         return 0
-    if size(mode) > 0 and not hir() and not bundle and not same(mode, "--dependencies")
+    if size(mode) > 0 and not hir() and not bundle and not standalone and not same(mode, "--dependencies")
         error "unknown frontend mode", 0
 
     if same mode, "--dependencies"
@@ -1463,13 +1368,16 @@ fn main -> i64
         if size(lookup(globals, argument("main", 3))) > 0
             error "runtime main requires argc and argv", 0
     else
-        first = lookup globals, argument("z_main", 1)
-        if not same(lookup(globals, "z_main"), "i") or size(lookup(globals, argument("z_main", 2))) > 0
-            error "expected fn main -> i64", 0
-        if size(first) > 0
-            if not same first, "o"
-                error "expected fn main -> i64 or fn main io: Io -> i64", 0
-            put base, "io:entry", "yes"
+        result = lookup globals, "z_main"
+        if not standalone or size(result) > 0
+            if not same(result, "i") or size(lookup(globals, argument("z_main", 2))) > 0
+                error "expected fn main -> i64", 0
+
+            first = lookup globals, argument("z_main", 1)
+            if size(first) > 0
+                if not same first, "o"
+                    error "expected fn main -> i64 or fn main io: Io -> i64", 0
+                put base, "io:entry", "yes"
 
     i = 0
     while i < get(graph.count)

@@ -26,9 +26,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Install LLVM 22
-        run: brew install llvm@22
+        run: brew install llvm@22 zstd
 
       - name: Configure LLVM 22
         run: |
@@ -49,19 +50,24 @@ jobs:
             --no-self-update
           rustup default 1.95.0
 
-      - name: Check formatting
-        run: cargo fmt --check
+      - name: Recover the pinned compiler and bootstrap Zop
+        run: tools/recover.sh
 
-      - name: Check lints
-        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Rebuild without Rust or a shell and test the native tools
+        run: tools/conformance/native.sh
 
-      - name: Test compiler
-        run: cargo test --locked --all-targets
-
-      - name: Check documentation
+      - name: Verify the reference toolchain
+        working-directory: target/reference
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --no-deps
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked --all-targets
+          cargo doc --locked --no-deps
+
+      - name: Compare ARM64, interpreter, MLIR, Rust, C and C++
+        run: tools/conformance/oracles.sh
 
       - name: Check web conformance
         run: tools/conformance/check-web.sh
@@ -76,10 +82,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
-      - name: Exercise the language server over stdio
-        working-directory: editors/lsp
+      - name: Exercise the reference protocol on Linux
         run: |
+          tools/reference.sh reference
+          cd reference/editors/lsp
           rustup toolchain install 1.95.0 --profile minimal --no-self-update
           cargo +1.95.0 test --locked --test protocol
 

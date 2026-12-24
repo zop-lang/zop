@@ -51,6 +51,16 @@ write_gate closed x
     v0.1.0 "$FIXTURES/milestones.json" "$FIXTURES/issues.json" \
     "$FIXTURES/roadmap.md"
 
+# Even a fully closed matching milestone cannot publish a bootstrap build.
+for file in milestones.json issues.json roadmap.md; do
+    sed 's/0\.1\.0/0.0.1/g' "$FIXTURES/$file" > "$FIXTURES/early-$file"
+done
+if "$ROOT/tools/release/check-milestone.sh" v0.0.1 "$FIXTURES/early-milestones.json" \
+    "$FIXTURES/early-issues.json" "$FIXTURES/early-roadmap.md" >/dev/null 2>&1; then
+    echo "published an internal checkpoint" >&2
+    exit 1
+fi
+
 write_milestone open 0
 expect_failure
 

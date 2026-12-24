@@ -20,6 +20,10 @@ if [[ ! $TAG =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
 fi
 
 readonly VERSION=${BASH_REMATCH[1]}
+if [[ $VERSION == 0.0.* ]]; then
+    echo "internal Zop checkpoints cannot be published: $TAG" >&2
+    exit 1
+fi
 readonly GATE_TITLE="Release gate: $VERSION"
 
 milestone_count=$(jq --arg version "$VERSION" \

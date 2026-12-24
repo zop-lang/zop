@@ -20,11 +20,11 @@ fn rt_tools -> str
 
     path = rt_allocate rt_word(length)
     if _NSGetExecutablePath(path, length) != 0
-        rt_die "cannot locate zop-arm64"
+        rt_die "cannot locate zop"
 
     resolved = realpath path, 0
     if resolved == 0
-        rt_die "cannot resolve zop-arm64"
+        rt_die "cannot resolve zop"
 
     return rt_directory z_literal(resolved)
 
@@ -136,7 +136,7 @@ fn rt_frame source: str -> str
     length = z_join z_number(z_size(source)), "\n"
     return z_join length, z_join(source, "\n")
 
-fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: str -> i64
+fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: str, libraries: str -> i64
     # Resolve the compiler's identifier list against the entry directory.
     # Every backend sees the same captured source, including in shadow mode.
     compiler = z_join tools, "zopc"
@@ -150,7 +150,14 @@ fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: 
 
     names = rt_contents manifest
     flag = "--emit-hir"
+    module = z_same(mode, "check") or z_same(mode, "emit-asm") or z_same(mode, "emit-hir")
+    if module
+        flag = "--module-hir"
+    if z_same mode, "object"
+        flag = "--object-hir"
     if z_same mode, "emit-mlir"
+        flag = "--module-mlir"
+    if z_same mode, "run-mlir"
         flag = ""
 
     if z_size(names) > 0
@@ -163,7 +170,7 @@ fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: 
                     i = i + 1
                 dir = root
                 if z_byte(names, start) == 64
-                    dir = z_join tools, "lib/"
+                    dir = libraries
                     start = start + 1
                 path = z_join dir, z_join(z_slice(names, start, i), ".zop")
 
@@ -188,7 +195,13 @@ fn rt_translate tools: str, work: str, root: str, text: str, mode: str, output: 
             names = rt_contents manifest
 
         flag = "--bundle-hir"
+        if module
+            flag = "--module-bundle-hir"
+        if z_same mode, "object"
+            flag = "--object-bundle-hir"
         if z_same mode, "emit-mlir"
+            flag = "--module-bundle-mlir"
+        if z_same mode, "run-mlir"
             flag = "--bundle-mlir"
 
     return rt_tool compiler, flag, source, output
@@ -197,14 +210,51 @@ fn rt_clean_inputs work: str
     unlink rt_cstr(z_join(work, "/input"))
     unlink rt_cstr(z_join(work, "/imports"))
 
+# Only an output produced successfully may replace an existing artifact.
+fn rt_publish artifact: str, path: str -> i64
+    if rename(rt_cstr(artifact), rt_cstr(path)) != 0
+        rt_diagnostic z_join("cannot install ", z_join(path, "\n"))
+        return 1
+
+    return 0
+
 fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destination: str -> i64
     if z_same(mode, "emit-hir") or z_same(mode, "emit-mlir")
-        return rt_translate tools, work, root, text, mode, ""
+        return rt_translate tools, work, root, text, mode, "", z_join(tools, "lib/")
+
+    program = z_join work, "/program"
+    if z_same mode, "javascript"
+        input = z_join work, "/input"
+        rt_save input, text
+        status = rt_tool z_join(tools, "zop-js"), "", input, program
+        if status != 0
+            return status
+        if z_size(destination) > 0
+            return rt_publish program, destination
+
+        z_write rt_contents(program)
+        return 0
 
     hir = z_join work, "/program.hir"
-    status = rt_translate tools, work, root, text, mode, hir
+    status = rt_translate tools, work, root, text, mode, hir, z_join(tools, "lib/")
     if status != 0
         return status
+
+    if z_same mode, "check"
+        return 0
+
+    if z_same mode, "run-mlir"
+        # This explicit differential path uses the pinned external
+        # MLIR/Cranelift adapter. It cannot change the native backend.
+        object = z_join work, "/program.o"
+        status = rt_tool z_join(tools, "zop-codegen"), "", hir, object
+        if status != 0
+            return status
+        status = rt_clang object, z_join(tools, "runtime.o"), program
+        if status != 0
+            return status
+
+        return rt_spawn rt_command(program), "", "", ""
 
     interpreter = rt_command z_join(tools, "zopi")
     if z_same mode, "interpret"
@@ -212,7 +262,7 @@ fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destinatio
 
     expected = 0
     diagnostic = ""
-    if z_same mode, "shadow"
+    if z_same(mode, "shadow") or z_same(mode, "test")
         # The interpreter and emitter consume the very same checked bytes.
         errors = z_join work, "/errors"
         expected = rt_spawn interpreter, hir, z_join(work, "/reference"), errors
@@ -232,23 +282,32 @@ fn rt_compile tools: str, work: str, mode: str, root: str, text: str, destinatio
         return rt_spawn emitter, hir, "", ""
 
     assembly = z_join work, "/program.s"
+    if z_same mode, "object"
+        rt_store emitter + 8, rt_cstr("--object")
     status = rt_spawn emitter, hir, assembly, ""
     if status != 0
         return status
 
-    program = z_join work, "/program"
+    if z_same mode, "object"
+        status = rt_clang "-c", assembly, program
+        if status != 0
+            return status
+
+        return rt_publish program, destination
+
     status = rt_clang assembly, z_join(tools, "runtime.o"), program
     if status != 0
         return status
 
     if z_same mode, "build"
-        if rename(rt_cstr(program), rt_cstr(destination)) != 0
-            rt_diagnostic z_join("cannot install ", z_join(destination, "\n"))
-            return 1
-        return 0
+        return rt_publish program, destination
 
-    if z_same mode, "shadow"
-        return rt_shadow program, work, expected, diagnostic
+    if z_same(mode, "shadow") or z_same(mode, "test")
+        result = rt_shadow program, work, expected, diagnostic
+        if result == 0 and z_same(mode, "test")
+            return expected
+
+        return result
 
     return rt_spawn rt_command(program), "", "", ""
 
@@ -259,25 +318,49 @@ fn rt_driver -> i64
         argc = argc + 1
 
     mode = z_option()
+    if argc == 2 and z_same(mode, "--help")
+        z_write "zop 0.0.1 (development, Apple Silicon)\n\n"
+        z_write "  zop {run|check|test|interpret|shadow|emit-hir|emit-mlir|emit-asm} file.zop\n"
+        z_write "  zop build file.zop -o program\n  zop object file.zop program.o\n"
+        z_write "  zop javascript file.zop [module.mjs]\n  zop lsp\n"
+        z_write "  zop bootstrap ./bootstrap -o next\n  zop run-mlir file.zop  (requires zop-codegen)\n"
+        return 0
+    if argc == 2 and z_same(mode, "--version")
+        z_write "zop 0.0.1\n"
+        return 0
+    if argc == 2 and z_same(mode, "lsp")
+        return rt_spawn rt_command(z_join(rt_tools(), "zop-lsp")), "", "", ""
+
+    if z_same mode, "mlir"
+        mode = "emit-mlir"
+
     parent = "/tmp/"
     destination = ""
-
     if argc == 5 and z_same(mode, "bootstrap") and z_same(z_literal(rt_word(argv + 24)), "-o")
         return rt_bootstrap rt_tools(), z_literal(rt_word(argv + 16)), z_literal(rt_word(argv + 32))
 
     if argc == 5 and z_same(mode, "build") and z_same(z_literal(rt_word(argv + 24)), "-o")
-        # The final rename must stay on the destination filesystem.
         destination = z_literal rt_word(argv + 32)
+    else
+        if argc == 4 and (z_same(mode, "javascript") or z_same(mode, "object"))
+            destination = z_literal rt_word(argv + 24)
+        else
+            display = z_same(mode, "emit-hir") or z_same(mode, "emit-mlir") or z_same(mode, "emit-asm") or z_same(mode, "javascript")
+            execute = z_same(mode, "run") or z_same(mode, "shadow") or z_same(mode, "interpret") or z_same(mode, "run-mlir")
+            inspect = z_same(mode, "check") or z_same(mode, "test")
+            if argc != 3 or not (display or execute or inspect)
+                rt_diagnostic "zop: invalid arguments, see zop --help\n"
+                return 2
+
+    if argc > 3
+        if z_size(destination) == 0
+            rt_die "empty output path"
+
+        # Stage on the destination filesystem for atomic replacement.
         directory = realpath rt_cstr(rt_directory(destination)), 0
         if directory == 0
             rt_die "cannot resolve output directory"
         parent = z_join z_literal(directory), "/"
-    else
-        display = z_same(mode, "emit-hir") or z_same(mode, "emit-mlir") or z_same(mode, "emit-asm")
-        execute = z_same(mode, "run") or z_same(mode, "shadow") or z_same(mode, "interpret")
-        if argc != 3 or not (display or execute)
-            rt_diagnostic "usage: zop-arm64 {run|interpret|shadow|emit-hir|emit-mlir|emit-asm} <source> | build <source> -o <executable> | bootstrap <sources> -o <directory>\n"
-            return 2
 
     source = z_literal rt_word(argv + 16)
     if z_size(source) == 0
@@ -295,6 +378,7 @@ fn rt_driver -> i64
     rt_clean_inputs work
     unlink rt_cstr(z_join(work, "/program.hir"))
     unlink rt_cstr(z_join(work, "/program.s"))
+    unlink rt_cstr(z_join(work, "/program.o"))
     unlink rt_cstr(z_join(work, "/program"))
     unlink rt_cstr(z_join(work, "/errors"))
     unlink rt_cstr(z_join(work, "/reference"))

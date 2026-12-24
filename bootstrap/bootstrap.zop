@@ -3,6 +3,8 @@
 
 # Rebuild twice from one snapshot. Only the previous frontend and assembly
 # emitter enter a stage. All objects, including the runtime, are fresh.
+# A build unit is either a runtime object or a linked tool. The order
+# matters: a new frontend compiles the emitter before the other tools.
 fn rt_unit index: i64 -> str
     if index == 0
         return "runtime"
@@ -13,10 +15,36 @@ fn rt_unit index: i64 -> str
     if index == 3
         return "zopi"
     if index == 4
-        return "zop-arm64"
+        return "zop"
+    if index == 5
+        return "zop-js"
+    if index == 6
+        return "service-runtime"
+    if index == 7
+        return "zop-lsp"
 
-    rt_die "unknown bootstrap unit"
-    return ""
+    ""
+
+fn rt_object name: str -> bool
+    z_same(name, "runtime") or z_same(name, "service-runtime")
+
+# Ordinary source modules are captured once alongside the entry files.
+# Each generation sees the same bytes, including the bundled library.
+fn rt_support index: i64 -> str
+    if index == 0
+        return "tape"
+    if index == 1
+        return "lexer"
+    if index == 2
+        return "js_values"
+    if index == 3
+        return "index"
+    if index == 4
+        return "document"
+    if index == 5
+        return "json"
+
+    ""
 
 fn rt_save path: str, text: str
     fd = creat rt_cstr(path), 384
@@ -27,9 +55,30 @@ fn rt_save path: str, text: str
     if close(fd) != 0
         rt_die z_join("cannot close ", path)
 
-fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
+# Once the candidate frontend exists, its module list is authoritative.
+# Take one copy of each library before building any dependent tools.
+fn rt_library compiler: str, root: str, inputs: str -> str
+    manifest = z_join inputs, "library"
+    if rt_tool(compiler, "--library", "/dev/null", manifest) != 0
+        rt_die "cannot read bundled library list"
+
+    names = rt_contents manifest
+    unlink rt_cstr(manifest)
     i = 0
-    while i < 5
+    while i < z_size(names)
+        start = i
+        while z_byte(names, i) != 10
+            i = i + 1
+
+        file = z_join z_slice(names, start, i), ".zop"
+        rt_save z_join(inputs, file), rt_contents(z_join(root, z_join("/", file)))
+        i = i + 1
+
+    names
+
+fn rt_stage tools: str, inputs: str, stage: str, seed: bool, root: str, modules: i64 -> i64
+    i = 0
+    while z_size(rt_unit(i)) > 0
         name = rt_unit i
         path = z_join stage, name
         source = z_join inputs, z_join(name, ".zop")
@@ -42,13 +91,20 @@ fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
         if z_same name, "runtime"
             front = "--runtime"
             back = "--runtime"
-        if z_same name, "zop-arm64"
+        if z_same name, "service-runtime"
+            front = "--service-runtime"
+            back = "--runtime"
+        if z_same name, "zop"
             front = "--driver"
             back = "--runtime"
 
         status = 0
         if z_same front, "--emit-hir"
-            status = rt_translate tools, stage, inputs, rt_contents(source), front, hir
+            frontend = tools
+            if seed and z_same(name, "zop-as")
+                frontend = stage
+
+            status = rt_translate frontend, stage, inputs, rt_contents(source), front, hir, inputs
             rt_clean_inputs stage
         else
             status = rt_tool z_join(tools, "zopc"), front, source, hir
@@ -63,15 +119,19 @@ fn rt_stage tools: str, inputs: str, stage: str, seed: bool -> i64
         if status != 0
             return status
 
-        if not z_same(name, "runtime")
+        if not rt_object(name)
             runtime = z_join stage, "runtime.o"
             # The driver contains its own trusted runtime translation.
-            if z_same name, "zop-arm64"
+            if z_same name, "zop"
                 runtime = ""
+            if z_same name, "zop-lsp"
+                runtime = z_join stage, "service-runtime.o"
             status = rt_clang object, runtime, path
             if status != 0
                 return status
 
+        if seed and z_same(name, "zopc")
+            z_put modules, "library", rt_library(path, root, inputs)
         if seed and z_same(name, "zop-as")
             return 0
         i = i + 1
@@ -85,37 +145,16 @@ fn rt_compare first: str, second: str, name: str -> bool
     rt_diagnostic z_join("bootstrap mismatch in ", z_join(name, "\n"))
     return false
 
-fn rt_install first: str, second: str, out: str, root: str -> i64
-    i = 0
-    while i < 5
-        name = rt_unit i
-        if not rt_compare(first, second, z_join(name, ".hir"))
-            return 1
-        if not rt_compare(first, second, z_join(name, ".s"))
-            return 1
-        if not rt_compare(first, second, z_join(name, ".o"))
-            return 1
-        if not z_same(name, "runtime") and not rt_compare(first, second, name)
-            return 1
-        i = i + 1
-
-    # Use the candidate's standard library list. An older seed need not
-    # know which source modules this version ships.
-    manifest = z_join second, "library"
-    status = rt_tool z_join(second, "zopc"), "--library", "/dev/null", manifest
-    if status != 0
-        return status
-
+fn rt_finish_library names: str, inputs: str, out: str, install: bool
     library = z_join out, "lib"
     path = rt_cstr library
-    if mkdir(path, 493) != 0 and rt_errno() != 17
-        rt_die "cannot create library directory"
-    resolved = realpath path, 0
-    if resolved == 0 or not z_same(z_literal(resolved), library)
-        rt_die "invalid library directory"
+    if install
+        if mkdir(path, 493) != 0 and rt_errno() != 17
+            rt_die "cannot create library directory"
+        resolved = realpath path, 0
+        if resolved == 0 or not z_same(z_literal(resolved), library)
+            rt_die "invalid library directory"
 
-    names = rt_contents manifest
-    unlink rt_cstr(manifest)
     i = 0
     while i < z_size(names)
         start = i
@@ -123,26 +162,45 @@ fn rt_install first: str, second: str, out: str, root: str -> i64
             i = i + 1
 
         file = z_join z_slice(names, start, i), ".zop"
-        staged = z_join second, file
-        rt_save staged, rt_contents(z_join(root, z_join("/", file)))
-        if rename(rt_cstr(staged), rt_cstr(z_join(library, z_join("/", file)))) != 0
-            rt_die z_join("cannot install ", file)
-
+        staged = rt_cstr z_join(inputs, file)
+        if install
+            if rename(staged, rt_cstr(z_join(library, z_join("/", file)))) != 0
+                rt_die z_join("cannot install ", file)
+        else
+            unlink staged
         i = i + 1
 
-    # Keep the running toolchain intact until every comparison passes.
+fn rt_verify first: str, second: str -> i64
     i = 0
-    while i < 5
+    while z_size(rt_unit(i)) > 0
         name = rt_unit i
-        if z_same name, "runtime"
-            name = "runtime.o"
-
-        if rename(rt_cstr(z_join(second, name)), rt_cstr(z_join(out, name))) != 0
-            rt_diagnostic z_join("cannot install ", z_join(name, "\n"))
+        if not rt_compare(first, second, z_join(name, ".hir"))
+            return 1
+        if not rt_compare(first, second, z_join(name, ".s"))
+            return 1
+        if not rt_compare(first, second, z_join(name, ".o"))
+            return 1
+        if not rt_object(name) and not rt_compare(first, second, name)
             return 1
         i = i + 1
 
-    z_write z_join("Stages 2 and 3 match (HIR, assembly, object, executable). Built ", z_join(out, "zop-arm64\n"))
+    return 0
+
+# Keep the running toolchain intact until every comparison passes.
+fn rt_install second: str, out: str -> i64
+    i = 0
+    while z_size(rt_unit(i)) > 0
+        name = rt_unit i
+        if z_same name, "runtime"
+            name = "runtime.o"
+        # The server already contains its runtime.
+        if not z_same(name, "service-runtime")
+            if rename(rt_cstr(z_join(second, name)), rt_cstr(z_join(out, name))) != 0
+                rt_diagnostic z_join("cannot install ", z_join(name, "\n"))
+                return 1
+        i = i + 1
+
+    z_write z_join("Stages 2 and 3 match (HIR, assembly, object, executable). Built ", z_join(out, "zop\n"))
     return 0
 
 fn rt_bootstrap tools: str, root: str, destination: str -> i64
@@ -152,7 +210,9 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
     core = rt_contents z_join(root, "/runtime.zop")
     runtime = z_join core, rt_contents(z_join(root, "/files.zop"))
     compiler = rt_contents z_join(root, "/compiler.zop")
-    tape = rt_contents z_join(root, "/tape.zop")
+    service = rt_contents z_join(root, "/service.zop")
+    server = rt_contents z_join(root, "/lsp.zop")
+    javascript = rt_contents z_join(root, "/javascript.zop")
     emitter = rt_contents z_join(root, "/arm64.zop")
     interpreter = rt_contents z_join(root, "/interpreter.zop")
     driver = rt_contents z_join(root, "/driver.zop")
@@ -180,30 +240,46 @@ fn rt_bootstrap tools: str, root: str, destination: str -> i64
 
     rt_save z_join(base, "runtime.zop"), runtime
     rt_save z_join(base, "zopc.zop"), compiler
-    rt_save z_join(base, "tape.zop"), tape
+    rt_save z_join(base, "service-runtime.zop"), z_join(runtime, service)
+    rt_save z_join(base, "zop-lsp.zop"), server
+    rt_save z_join(base, "zop-js.zop"), javascript
     rt_save z_join(base, "zop-as.zop"), emitter
     rt_save z_join(base, "zopi.zop"), interpreter
-    rt_save z_join(base, "zop-arm64.zop"), z_join(runtime, z_join(driver, build))
+    rt_save z_join(base, "zop.zop"), z_join(runtime, z_join(driver, build))
+
+    i = 0
+    while z_size(rt_support(i)) > 0
+        file = z_join rt_support(i), ".zop"
+        rt_save z_join(base, file), rt_contents(z_join(root, z_join("/", file)))
+        i = i + 1
 
     # A change to lowering can intentionally change the first translation.
     # Compare only the two generations produced by the new compiler.
-    status = rt_stage tools, base, seed, true
+    modules = z_table()
+    status = rt_stage tools, base, seed, true, root, modules
     if status == 0
-        status = rt_stage seed, base, first, false
+        status = rt_stage seed, base, first, false, root, modules
     if status == 0
-        status = rt_stage first, base, second, false
+        status = rt_stage first, base, second, false, root, modules
     if status == 0
-        status = rt_install first, second, out, root
+        status = rt_verify first, second
+
+    rt_finish_library z_lookup(modules, "library"), base, out, status == 0
+    if status == 0
+        status = rt_install second, out
 
     i = 0
-    while i < 5
+    while z_size(rt_unit(i)) > 0
         name = rt_unit i
         unlink rt_cstr(z_join(base, z_join(name, ".zop")))
         rt_clean_unit z_join(seed, name)
         rt_clean_unit z_join(first, name)
         rt_clean_unit z_join(second, name)
         i = i + 1
-    unlink rt_cstr(z_join(base, "tape.zop"))
+    i = 0
+    while z_size(rt_support(i)) > 0
+        unlink rt_cstr(z_join(base, z_join(rt_support(i), ".zop")))
+        i = i + 1
     if rmdir(rt_cstr(seed)) != 0 or rmdir(rt_cstr(first)) != 0 or rmdir(rt_cstr(second)) != 0 or rmdir(tmp) != 0
         rt_die "cannot clean bootstrap workspace"
 

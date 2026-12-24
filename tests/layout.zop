@@ -1,0 +1,125 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+from core.layout import Layout, LayoutError, Profile, Swizzle, axes, append, axis, affine, compose, evaluate, selectors, fixed, free, slice_and_offset
+
+fn one x: i64 -> Profile
+    append axes(), x
+
+fn two x: i64, y: i64 -> Profile
+    append one(x), y
+
+fn address layout: Layout, coordinate: Profile -> i64
+    output = cell 0
+    status = evaluate layout, coordinate, output
+    if status.code != LayoutError.Ok
+        error status.message, 0
+
+    get output
+
+fn reject layout: Layout, coordinate: Profile, reason: LayoutError
+    output = cell 42
+    status = evaluate layout, coordinate, output
+    if status.code != reason or size(status.message) == 0 or get(output) != 42
+        error join("expected failure without publishing an index, got ", status.message), 0
+
+fn check_rows parent: Layout
+    row = 0
+    while row < 4
+        part = slice_and_offset parent, free(fixed(selectors(), row))
+        if part.layout.shape.rank != 1 or axis(part.layout.shape, 0) != 4
+            error "slice lost its free axis", row
+        if parent.depth > 0 and part.engine_delta != 0
+            error "displacement escaped the inner swizzle", row
+
+        column = 0
+        while column < 4
+            expected = address parent, two(row, column)
+            actual = part.engine_delta + address(part.layout, one(column))
+            if actual != expected
+                error "slice changed a physical address", column
+
+            column = column + 1
+
+        row = row + 1
+
+fn check_repeated_slices
+    # The point (2, 3) maps to -5, then 8 XOR 1, then 16 XOR 4.
+    matrix = affine two(3, 4), two(-4, 1)
+    inner = compose Swizzle(3, 0, 3), 13, matrix
+    outer = compose Swizzle(2, 1, 2), 7, inner
+    column = slice_and_offset outer, fixed(free(selectors()), 3)
+    scalar = slice_and_offset column.layout, fixed(selectors(), 2)
+
+    if column.engine_delta != 0 or scalar.engine_delta != 0
+        error "repeated slicing moved an internal offset", 0
+    if address(scalar.layout, axes()) != 20 or address(column.layout, one(2)) != 20
+        error "nested offsets applied in the wrong order", 0
+    if address(outer, two(2, 3)) != 20 or address(matrix, two(2, 3)) != -5
+        error "slicing modified a parent", 0
+
+    broadcast = affine two(4, 4), two(0, -1)
+    reversed = slice_and_offset broadcast, fixed(free(selectors()), 3)
+    if reversed.engine_delta != -3 or address(reversed.layout, one(2)) != 0
+        error "lost negative displacement or zero stride", 0
+
+fn check_swizzles
+    line = affine one(64), one(1)
+    if address(compose(Swizzle(3, 0, 3), 0, line), one(19)) != 17
+        error "positive shift", 0
+    if address(compose(Swizzle(3, 0, -3), 0, line), one(19)) != 11
+        error "negative shift", 0
+    if address(compose(Swizzle(3, 1, -1), 0, line), one(14)) != 18
+        error "overlapping fields", 0
+    if address(compose(Swizzle(1, 0, -62), 0, line), one(1)) != 4611686018427387905
+        error "high destination bit", 0
+    if address(compose(Swizzle(63, 0, 0), 0, line), one(63)) != 0
+        error "full width field", 0
+
+    scalar = affine axes(), axes()
+    reject compose(Swizzle(0, 0, 0), -1, scalar), axes(), LayoutError.NegativeSwizzleInput
+    reject compose(Swizzle(4, 60, 4), 0, scalar), axes(), LayoutError.InvalidSwizzle
+    reject compose(Swizzle(0, 0, -9223372036854775808), 0, scalar), axes(), LayoutError.InvalidSwizzle
+
+fn check_failures
+    high = 9223372036854775807
+    low = -9223372036854775808
+    layout = affine one(3), one(high)
+    reject affine(two(4, 4), one(1)), axes(), LayoutError.ShapeStrideRankMismatch
+    reject affine(one(-1), one(1)), axes(), LayoutError.NegativeExtent
+    reject layout, axes(), LayoutError.CoordinateRankMismatch
+    reject layout, one(2), LayoutError.AffineEvaluationOverflow
+    reject affine(one(1), one(low)), one(-1), LayoutError.AffineEvaluationOverflow
+    reject affine(two(2, 2), two(low, -1)), two(1, 1), LayoutError.AffineEvaluationOverflow
+    if address(affine(one(3), one(-4611686018427387904)), one(2)) != low
+        error "representable minimum rejected", 0
+
+    reject slice_and_offset(layout, selectors()).layout, axes(), LayoutError.SliceRankMismatch
+    below = slice_and_offset layout, fixed(selectors(), -1)
+    above = slice_and_offset layout, fixed(selectors(), 3)
+    reject below.layout, axes(), LayoutError.FixedCoordinateOutOfBounds
+    reject above.layout, axes(), LayoutError.FixedCoordinateOutOfBounds
+    reject slice_and_offset(layout, fixed(selectors(), 2)).layout, axes(), LayoutError.SliceOffsetOverflow
+
+    shifted = compose Swizzle(0, 0, 0), 1, layout
+    reject shifted, one(1), LayoutError.CompositionOffsetOverflow
+    invalid = slice_and_offset shifted, fixed(selectors(), 1)
+    reject invalid.layout, axes(), LayoutError.CompositionOffsetOverflow
+
+fn main -> i64
+    matrix = affine two(4, 4), two(4, 1)
+    if address(matrix, two(2, 3)) != 11
+        error "affine dot product", 0
+
+    swizzled = compose Swizzle(2, 0, 2), 0, matrix
+    nested = compose Swizzle(1, 0, 1), 0, swizzled
+    check_rows matrix
+    check_rows swizzled
+    check_rows nested
+    check_rows compose(Swizzle(2, 1, -2), 7, nested)
+
+    check_repeated_slices()
+    check_swizzles()
+    check_failures()
+
+    0

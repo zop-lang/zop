@@ -5,18 +5,20 @@ defines contracts that every target needs. Standard modules add allocation,
 input/output, concurrency, tensors, testing, and platform integration through
 explicit capabilities.
 
-> **Status:** This page defines target semantics. The Rust bootstrap does not
-> implement Zop modules or a Zop standard library yet.
+The current bootstrap implements the modules below. Later sections describe
+the target contracts.
 
 ## Experimental library
 
-Both self-hosted drivers install these source modules in `lib/` beside the
+The self-hosted driver installs these source modules in `lib/` beside the
 compiler. Their names are reserved. A local file cannot override them.
 Run `zopc --library` to list the bundled modules.
 
 | Module | Implemented operations |
 | --- | --- |
 | [math](../../bootstrap/math.zop) | Two-argument `i64` `min` and `max` |
+| [core.number](../../bootstrap/core.number.zop) | Parse a signed decimal integer with `decimal` |
+| [core.layout](../../bootstrap/core.layout.zop) | Checked affine and swizzled layouts, composition, indexing and slicing |
 | [core.text](../../bootstrap/core.text.zop) | `starts_with`, `ends_with` and ASCII whitespace `trim` on byte strings |
 | [std.mem](../../bootstrap/std.mem.zop) | `StringList`, `new_list`, `push`, `length` and `join_with` |
 | [std.io](../../bootstrap/std.io.zop) | `read_file io, path` for a complete file, including embedded zero bytes |

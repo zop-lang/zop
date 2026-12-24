@@ -1,5 +1,5 @@
 [workspace]
-members = ["cargo:."]
+members = ["dist:release"]
 
 # cargo-dist is the only release packager. This file is the source for the
 # generated .github/workflows/release.yml workflow.
@@ -13,9 +13,7 @@ github-attestations-phase = "announce"
 github-build-setup = "../../release/build-setup.yml"
 github-custom-job-permissions = { release-gate = { contents = "read", issues = "read" } }
 hosting = "github"
-install-path = "CARGO_HOME"
-installers = ["shell"]
-include = ["NOTICE"]
+include = ["NOTICE", "release/install.sh", "release/runtime.o", "release/lib"]
 plan-jobs = ["./release-gate"]
 pr-run-mode = "plan"
 source-tarball = true
@@ -23,6 +21,7 @@ targets = ["aarch64-apple-darwin"]
 
 [dist.github-custom-runners]
 global = "ubuntu-24.04"
+aarch64-apple-darwin = "macos-26"
 
 [dist.github-action-commits]
 "actions/attest" = "1e69f48acb82d1966a394da916b4c1698aa569d6" # v4.2.2

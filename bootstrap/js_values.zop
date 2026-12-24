@@ -1,0 +1,352 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+from lexer import at, digit, skip, token_end, cat
+from core.number import decimal
+
+# Integer literals have no machine type until they meet a binding, parameter
+# or result. Retain both the JS expression and its checked i32 fold so that
+# e.g. (2 * 3) + x can acquire the type of x on either side of the operator.
+type Expr
+    ty: str
+    code: str
+    rank: i64
+    calls: bool
+    integer: str
+
+fn atom ty: str, code: str -> Expr
+    Expr ty, code, 10, false, ""
+
+fn render x: Expr, minimum: i64 -> str
+    if x.rank < minimum
+        return cat "(", x.code, ")"
+
+    return x.code
+
+fn numeric_literal ty: str -> bool
+    same(ty, "integer") or same(ty, "decimal") or same(ty, "mixed")
+
+fn materialize x: Expr, wanted: str, pos: i64 -> Expr
+    if not numeric_literal(x.ty)
+        return x
+
+    if same(x.ty, "mixed") and not same(wanted, "f64")
+        error "S0004: mixed numeric literals require an f64 context", pos
+    if same(wanted, "f64") or same(x.ty, "decimal")
+        return Expr "f64", x.code, x.rank, false, ""
+
+    if size(wanted) == 0
+        error "J0002: i64 requires a WebAssembly compute region", pos
+    if not same(wanted, "i32")
+        error "S0004: incompatible numeric literal", pos
+
+    if size(x.integer) == 0 or same(x.integer, "2147483648")
+        error "S0009: i32 constant out of range", pos
+
+    return atom "i32", x.integer
+
+fn scalar ty: str -> bool
+    same(ty, "i32") or same(ty, "f64")
+
+# Compare a decimal prefix against a power-of-two boundary without ever
+# rounding the input to a machine integer.
+fn reaches digits: str, limit: str -> bool
+    i = 0
+    while i < size(limit) and at(digits, i) == byte(limit, i)
+        i = i + 1
+
+    return i == size(limit) or at(digits, i) > byte(limit, i)
+
+fn integer_value digits: str, pos: i64 -> Expr
+    if size(digits) > 39 or (size(digits) == 39 and reaches(digits, "170141183460469231731687303715884105728"))
+        error "S0009: integer outside the source literal range", pos
+
+    folded = ""
+    if size(digits) <= 10 and decimal(digits) <= 2147483648
+        folded = digits
+
+    # Above 2^53 each additional significant bit requires a trailing zero.
+    # Long division includes source integers wider than the bootstrap's i64.
+    reduced = digits
+    while size(reduced) > 16 or decimal(reduced) > 9007199254740992
+        half = ""
+        carry = 0
+        i = 0
+        while i < size(reduced)
+            n = carry * 10 + byte(reduced, i) - 48
+            if n >= 2 or i > 0
+                half = join half, number(n // 2)
+            carry = n % 2
+            i = i + 1
+
+        if carry != 0
+            error "S0009: integer cannot be represented exactly as f64", pos
+        reduced = half
+
+    return Expr "integer", digits, 10, false, folded
+
+fn format_decimal digits: str, exponent: i64 -> str
+    if exponent < -6 or exponent >= 21
+        code = slice digits, 0, 1
+        if size(digits) > 1
+            code = cat code, ".", slice(digits, 1, size(digits))
+        if exponent > 0
+            return cat code, "e+", number(exponent)
+        return cat code, "e", number(exponent)
+
+    if exponent < 0
+        prefix = "0."
+        while exponent < -1
+            prefix = join prefix, "0"
+            exponent = exponent + 1
+        return join prefix, digits
+
+    if size(digits) > exponent + 1
+        return cat slice(digits, 0, exponent + 1), ".", slice(digits, exponent + 1, size(digits))
+
+    while size(digits) < exponent + 1
+        digits = join digits, "0"
+    return digits
+
+# Preserve decimal digits for the host's correctly rounded binary64 conversion.
+# Never pass leading zeroes to the ES lexer, where they denote legacy octal.
+fn read_number s: str, p: Cell -> Expr
+    start = get p
+    dot = token_end s, start
+    i = start
+    while i + 1 < dot and at(s, i) == 48
+        i = i + 1
+
+    whole = slice s, i, dot
+    if at(s, dot) != 46 or not digit(at(s, dot + 1))
+        set p, skip(s, dot)
+        return integer_value whole, start
+
+    stop = token_end s, dot + 1
+    stop_digits = stop
+    exponent = 0
+    if at(s, stop) == 101 or at(s, stop) == 69
+        stop = stop + 1
+        negative = at(s, stop) == 45
+        if negative or at(s, stop) == 43
+            stop = stop + 1
+
+        if not digit(at(s, stop))
+            error "expected exponent digits", stop
+        while digit at(s, stop)
+            if exponent <= size(s) + 400
+                exponent = exponent * 10 + at(s, stop) - 48
+            stop = stop + 1
+
+        if negative
+            exponent = -exponent
+
+    set p, skip(s, stop)
+    digits = join whole, slice(s, dot + 1, stop_digits)
+    first = 0
+    while at(digits, first) == 48
+        first = first + 1
+
+    if first == size(digits)
+        return atom "decimal", "0"
+
+    magnitude = size(whole) - first - 1 + exponent
+    digits = slice digits, first, size(digits)
+    if magnitude < -324
+        return atom "decimal", "0"
+    if magnitude > 308
+        error "S0009: non-finite f64 literal", start
+
+    if magnitude == 308
+        # Round-to-nearest overflows at 2^1024 - 2^970.
+        limit = "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792"
+        if reaches digits, limit
+            error "S0009: non-finite f64 literal", start
+
+    last = size digits
+    while byte(digits, last - 1) == 48
+        last = last - 1
+
+    return atom "decimal", format_decimal(slice(digits, 0, last), magnitude)
+
+fn unary op: str, x: Expr, pos: i64 -> Expr
+    if same op, "not"
+        if not same(x.ty, "bool")
+            error "S0004: expected bool", pos
+        if same x.code, "true"
+            return atom "bool", "false"
+        if same x.code, "false"
+            return atom "bool", "true"
+        return Expr "bool", join("!", render(x, 9)), 8, x.calls, ""
+
+    if not scalar(x.ty) and not numeric_literal(x.ty)
+        error "S0004: expected numeric operand", pos
+    if same op, "+"
+        return x
+
+    code = join "-", render(x, 9)
+    if same x.ty, "i32"
+        return Expr "i32", join(code, " | 0"), 3, x.calls, ""
+
+    folded = ""
+    if size(x.integer) > 0
+        n = -decimal(x.integer)
+        if n <= 2147483647
+            folded = number n
+        if same x.code, "0"
+            code = "0"
+
+    return Expr x.ty, code, 8, x.calls, folded
+
+fn fold_integer left: str, op: str, right: str -> str
+    if size(left) == 0 or size(right) == 0
+        return ""
+
+    a = decimal left
+    b = decimal right
+    if a > 2147483647 or b > 2147483647
+        return ""
+
+    n = a + b
+    if same op, "-"
+        n = a - b
+    if same op, "*"
+        n = a * b
+
+    if n < -2147483648 or n > 2147483647
+        return ""
+    return number n
+
+# Fold small integral operands only when no intermediate rounding is needed.
+# Leave other expressions to binary64 operations, including division by zero.
+fn fold_number left: Expr, op: str, right: Expr -> str
+    if left.rank != 10 or right.rank != 10
+        return ""
+
+    digits = join left.code, right.code
+    if size(digits) > 15
+        return ""
+    i = 0
+    while i < size(digits)
+        if not digit(byte(digits, i))
+            return ""
+        i = i + 1
+
+    a = decimal left.code
+    b = decimal right.code
+    if same op, "+"
+        return number(a + b)
+    if same(op, "-") and a >= b
+        return number(a - b)
+    if same op, "*"
+        return number(a * b)
+    if not same(op, "/") or b == 0
+        return ""
+
+    result = number(a // b)
+    remainder = a % b
+    if remainder != 0
+        result = join result, "."
+
+    while remainder != 0
+        if b % 2 != 0
+            return ""
+        b = b // 2
+        remainder = remainder * 5
+        result = join result, number(remainder // b)
+        remainder = remainder % b
+
+    return result
+
+fn truth value: bool -> Expr
+    if value
+        return atom "bool", "true"
+    return atom "bool", "false"
+
+fn infix left: Expr, text: str, right: Expr, rank: i64 -> str
+    middle = cat " ", text, " "
+    return cat render(left, rank), middle, render(right, rank + 1)
+
+fn compare left: Expr, op: str, right: Expr, pos: i64 -> Expr
+    calls = left.calls or right.calls
+    if same(op, "==") or same(op, "!=")
+        if same(left.ty, "str") and at(left.code, 0) == 34 and at(right.code, 0) == 34
+            return truth same(left.code, right.code) == same(op, "==")
+        return Expr "bool", infix(left, join(op, "="), right, 4), 4, calls, ""
+
+    if same(op, "and") or same(op, "or")
+        if not same(left.ty, "bool")
+            error "S0004: expected boolean operands", pos
+
+        if not calls
+            if same(left.code, "true") or same(left.code, "false")
+                if same(left.code, "true") == same(op, "and")
+                    return right
+                return left
+
+        if same op, "and"
+            return Expr "bool", infix(left, "&&", right, 2), 2, calls, ""
+        return Expr "bool", infix(left, "||", right, 1), 1, calls, ""
+
+    if not scalar(left.ty)
+        error "S0004: expected numeric operands", pos
+
+    return Expr "bool", infix(left, op, right, 5), 5, calls, ""
+
+fn binary a: Expr, op: str, b: Expr, pos: i64 -> Expr
+    if same(op, "//") or same(op, "%")
+        error "J0002: floor arithmetic requires a checked JavaScript lowering", pos
+
+    rank = 0
+    if same(op, "+") or same(op, "-")
+        rank = 6
+    if same(op, "*") or same(op, "/")
+        rank = 7
+
+    left = a
+    right = b
+    ty = left.ty
+    if numeric_literal(a.ty) and numeric_literal(b.ty) and rank > 0
+        if not same(a.ty, b.ty)
+            ty = "mixed"
+        if same op, "/"
+            ty = "decimal"
+    else
+        if numeric_literal(a.ty) and numeric_literal(b.ty)
+            left = materialize a, "", pos
+            right = materialize b, "", pos
+        else
+            left = materialize a, b.ty, pos
+            right = materialize b, a.ty, pos
+
+        ty = left.ty
+        if not same(ty, right.ty) or same(ty, "unit")
+            error "S0004: incompatible binary operands", pos
+
+    if rank == 0
+        return compare left, op, right, pos
+    if not scalar(ty) and not numeric_literal(ty)
+        error "S0004: expected numeric operands", pos
+
+    calls = left.calls or right.calls
+    if same(ty, "i32") and same(op, "*")
+        args = cat left.code, ", ", right.code
+        return Expr ty, cat("Math.imul(", args, ")"), 9, calls, ""
+
+    code = infix left, op, right, rank
+    if same ty, "i32"
+        if same op, "/"
+            error "J0002: division requires f64", pos
+        return Expr ty, join(code, " | 0"), 3, calls, ""
+
+    folded = ""
+    if same ty, "integer"
+        folded = fold_integer left.integer, op, right.integer
+
+    constant = fold_number left, op, right
+    # An integer literal -0 materializes as positive zero. In an f64
+    # context the negation of (0 - 0) instead produces negative zero.
+    if size(constant) > 0 and not (same(ty, "integer") and same(constant, "0"))
+        return Expr ty, constant, 10, false, folded
+
+    return Expr ty, code, rank, calls, folded

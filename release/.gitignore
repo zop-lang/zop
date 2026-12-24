@@ -1,0 +1,8 @@
+/lib/
+/*.o
+/zop
+/zopc
+/zopi
+/zop-as
+/zop-js
+/zop-lsp

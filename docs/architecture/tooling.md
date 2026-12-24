@@ -6,7 +6,7 @@ Language Server Protocol (LSP) process is an adapter over compiler queries, not
 a second parser or type checker.
 
 > The experimental [language server](../../editors/lsp) shares the bootstrap
-> lexer and parser. [VS Code](../../editors/vscode) and
+> lexer and indexes open buffers for structural syntax diagnostics. [VS Code](../../editors/vscode) and
 > [Neovim](../../editors/neovim) provide highlighting, syntax diagnostics,
 > hover, outlines and navigation within a file or between open sibling
 > modules. Type checking in the editor, completion, formatting and

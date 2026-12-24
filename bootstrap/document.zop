@@ -1,0 +1,302 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# The declaration pass indexes module names. This second pass owns lexical
+# scope, damage-tolerant highlighting and source links for one editor version.
+from lexer import at, token_end, digit, letter, reserved, cat
+from json import Buffer, buffer, collect, integer
+from index import item, array, declarations, spaces, end_of_line, following, next_code, word, width, span
+
+type Document
+    text: str
+    globals: Map
+    data: Buffer
+    links: Buffer
+    issues: Buffer
+    last_row: Cell
+    last_col: Cell
+
+type Line
+    row: i64
+    start: i64
+    first: i64
+    end: i64
+    head: str
+    owner: str
+
+fn legend -> str
+    "{\"tokenTypes\":[\"namespace\",\"keyword\",\"type\",\"function\",\"parameter\",\"variable\",\"property\",\"enumMember\",\"number\",\"string\",\"comment\",\"operator\"],\"tokenModifiers\":[\"declaration\",\"documentation\"]}"
+
+fn problem doc: Document, line: Line, i: i64, code: str, message: str
+    if get(doc.issues.count) >= 50
+        return
+
+    range = span line.row, width(doc.text, line.start, i), 1
+    header = cat "{\"severity\":1,\"source\":\"zop\",\"range\":", range, ",\"code\":\""
+    item doc.issues, cat(cat(header, code, "\",\"message\":\""), message, "\"}")
+
+fn token doc: Document, row: i64, col: i64, length: i64, role: str, flags: i64
+    delta = row - get(doc.last_row)
+    start = col
+    if delta == 0
+        start = start - get(doc.last_col)
+
+    set doc.last_row, row
+    set doc.last_col, col
+
+    prefix = cat number(delta), ",", join(number(start), ",")
+    suffix = cat role, ",", number(flags)
+    item doc.data, cat(prefix, number(length), join(",", suffix))
+
+fn string_end doc: Document, line: Line, start: i64 -> i64
+    i = start + 1
+    while i < line.end
+        c = byte doc.text, i
+        if c == 34
+            return i + 1
+        if c == 92
+            i = i + 1
+            ch = at doc.text, i
+            if ch != 34 and ch != 92 and ch != 110 and ch != 114 and ch != 116
+                problem doc, line, i - 1, "P0015", "unsupported string escape"
+
+        i = i + 1
+
+    problem doc, line, start, "L0001", "unterminated string literal"
+    line.end
+
+fn builtin name: str -> bool
+    if same(name, "i64") or same(name, "str") or same(name, "bool")
+        return true
+
+    same(name, "Io") or same(name, "Cell") or same(name, "Map")
+
+fn callable name: str -> bool
+    same(name, "fn") or same(name, "kn")
+
+fn binding doc: Document, line: Line, env: Map, start: i64, name: str, previous: str, receiver: str -> str
+    if builtin name
+        return "2"
+    if reserved name
+        return "1"
+
+    next = spaces doc.text, start + size(name)
+    c = at doc.text, next
+    global = lookup doc.globals, name
+    if same line.head, "from"
+        if same(previous, "from") or same(previous, ".")
+            return "0"
+        return global
+
+    if same previous, "."
+        member = lookup doc.globals, cat(receiver, ".", name)
+        if size(member) > 0
+            return member
+
+        return "6"
+
+    if size(line.owner) > 0 and same(previous, "case")
+        return lookup doc.globals, cat(line.owner, ".", name)
+
+    if c == 58
+        if callable line.head
+            param = join "4", number(start)
+            put env, name, param
+            return param
+
+        return join "6", number(start)
+
+    if same(previous, ":") or same(previous, "->") or same(previous, "distinct")
+        if size(global) > 0
+            return join "2", slice(global, 1, size(global))
+        return "2"
+
+    local = lookup env, name
+    if size(local) > 0
+        return local
+
+    if start == line.first and c == 61 and at(doc.text, next + 1) != 61
+        local = join "5", number(start)
+        put env, name, local
+        return local
+
+    if size(global) > 0
+        return global
+    if c == 40 or letter(c) or digit(c) or c == 34
+        return "3"
+
+    "5"
+
+fn name_token doc: Document, line: Line, env: Map, start: i64, col: i64, name: str, previous: str, receiver: str
+    target = binding doc, line, env, start, name, previous, receiver
+    flags = 0
+    if size(target) > 1
+        dest = slice target, 1, size(target)
+        if start == integer(dest)
+            flags = 1
+
+        item doc.links, cat(number(start), ":", dest)
+
+    if size(target) > 0
+        token doc, line.row, col, size(name), slice(target, 0, 1), flags
+
+fn comment doc: Document, line: Line, i: i64, col: i64
+    flags = 0
+    if i == line.first and at(doc.text, i + 1) == 35 and at(doc.text, i + 2) <= 32
+        flags = 2
+
+    token doc, line.row, col, width(doc.text, i, line.end), "10", flags
+
+fn punctuation c: i64 -> bool
+    c == 40 or c == 41 or c == 91 or c == 93 or c == 46 or c == 44 or c == 58
+
+fn operator c: i64 -> bool
+    if c == 43 or c == 45 or c == 42 or c == 47 or c == 37 or c == 64
+        return true
+
+    c == 61 or c == 33 or c == 60 or c == 62
+
+# Delimiter recovery is bounded to a physical line in the seed language.
+# Never call the compiler's aborting string reader for an unfinished edit.
+fn scan doc: Document, line: Line, env: Map
+    i = line.first
+    col = i - line.start
+    depth = 0
+    stack = table()
+    previous = ""
+    receiver = ""
+    last = i
+
+    while i < line.end and byte(doc.text, i) != 35
+        c = byte doc.text, i
+        end = i + 1
+        value = ""
+        if c == 34
+            end = string_end doc, line, i
+            token doc, line.row, col, width(doc.text, i, end), "9", 0
+        else
+            end = token_end doc.text, i
+            value = slice doc.text, i, end
+            if letter c
+                name_token doc, line, env, i, col, value, previous, receiver
+            if digit c
+                token doc, line.row, col, end - i, "8", 0
+            if operator c
+                token doc, line.row, col, end - i, "11", 0
+            if not letter(c) and not digit(c) and not operator(c) and not punctuation(c)
+                problem doc, line, i, "L0001", "unrecognized character"
+                while at(doc.text, end) >= 128 and at(doc.text, end) < 192
+                    end = end + 1
+
+        if c == 40 or c == 91
+            if depth < 128
+                put stack, number(depth), number(i)
+            if depth == 128
+                problem doc, line, i, "P0011", "expression nesting limit"
+            depth = depth + 1
+        if c == 41 or c == 93
+            if depth == 0
+                problem doc, line, i, "L0004", "unmatched closing delimiter"
+            else
+                depth = depth - 1
+                if depth < 128
+                    opener = integer lookup(stack, number(depth))
+                    opening = byte doc.text, opener
+                    if (c == 41 and opening != 40) or (c == 93 and opening != 91)
+                        problem doc, line, opener, "L0004", "mismatched closing delimiter"
+
+        receiver = previous
+        previous = value
+        last = i
+        next = spaces doc.text, end
+        col = col + width(doc.text, i, end) + next - end
+        i = next
+
+    if i < line.end
+        comment doc, line, i, col
+    if depth > 0 and depth <= 128
+        problem doc, line, integer(lookup(stack, number(depth - 1))), "L0004", "unclosed delimiter"
+    if same(previous, "=") or same(previous, "->") or same(previous, ":")
+        problem doc, line, last, "P0011", "expected a value or type"
+
+fn check_layout doc: Document, line: Line
+    text = doc.text
+    i = line.start
+    while i < line.first
+        if byte(text, i) == 9
+            problem doc, line, i, "L0002", "tabs are not allowed in indentation"
+            return
+        i = i + 1
+
+    depth = line.first - line.start
+    if depth > 256
+        problem doc, line, line.start, "L0003", "indentation limit"
+        return
+
+    head = line.head
+    required = same(head, "if") or same(head, "else") or same(head, "while")
+    if depth == 0
+        if callable(head) or same(head, "type")
+            i = spaces text, line.first + size(head)
+            if not letter(at(text, i))
+                problem doc, line, line.first, "P0002", "expected a declaration name"
+                return
+
+            j = spaces text, token_end(text, i)
+            required = callable(head) or not same(word(text, j), "distinct")
+        else
+            if not same(head, "from")
+                problem doc, line, line.first, "P0001", "expected a declaration"
+
+    if required
+        next = next_code text, line.end
+        if spaces(text, next) - next <= depth
+            problem doc, line, line.first, "P0009", "expected an indented block"
+
+type Cursor
+    offset: Cell
+    row: Cell
+
+fn layout doc: Document, cursor: Cursor, env: Map, indent: i64, owner: str
+    text = doc.text
+    while get(cursor.offset) < size(text)
+        start = get cursor.offset
+        first = spaces text, start
+        end = end_of_line text, first
+        row = get cursor.row
+        head = word text, first
+        depth = first - start
+        code = first < end and at(text, first) != 35
+
+        if code and depth < indent
+            return
+        if code and depth > indent and depth <= 256
+            layout doc, cursor, scope(env), depth, owner
+        else
+            if code and depth == 0
+                env = table()
+                owner = ""
+                if same head, "type"
+                    owner = word text, spaces(text, first + 4)
+
+            line = Line row, start, first, end, head, owner
+            if code
+                check_layout doc, line
+
+            scan doc, line, env
+            set cursor.offset, following(text, end)
+            set cursor.row, row + 1
+
+fn analyze docs: Map, uri: str, text: str, version: str -> str
+    outline = buffer()
+    names = declarations text, outline
+    doc = Document text, names, buffer(), buffer(), buffer(), cell(0), cell(0)
+    layout doc, Cursor(cell(0), cell(0)), table(), 0, ""
+
+    put docs, join("version:", uri), version
+    put docs, join("text:", uri), text
+    put docs, join("symbols:", uri), array(outline)
+    put docs, join("links:", uri), collect(doc.links)
+    put docs, join("tokens:", uri), cat("{\"data\":", array(doc.data), "}")
+
+    array doc.issues

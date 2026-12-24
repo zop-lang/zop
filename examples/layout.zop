@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+from core.layout import axes, append, affine, compose, Swizzle, selectors, fixed, free, slice_and_offset, evaluate, LayoutError
+
+# Print the physical indices for row 1 of a swizzled 4 by 4 matrix.
+fn main -> i64
+    shape = append append(axes(), 4), 4
+    stride = append append(axes(), 4), 1
+    matrix = compose Swizzle(2, 0, 2), 0, affine(shape, stride)
+    row = slice_and_offset matrix, free(fixed(selectors(), 1))
+
+    index = cell 0
+    column = 0
+    while column < 4
+        status = evaluate row.layout, append(axes(), column), index
+        if status.code != LayoutError.Ok
+            error status.message, 0
+
+        if column > 0
+            write " "
+        write number(row.engine_delta + get(index))
+        column = column + 1
+
+    write "\n"
+    0

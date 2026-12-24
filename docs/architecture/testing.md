@@ -5,7 +5,23 @@ Passing one backend or one happy-path program is not enough.
 
 ## Current suite
 
-The bootstrap tests lexer layout and rejection rules, parser structure and
+Run the following commands after a [cold build](../../README.md#build-without-an-installed-zop).
+
+```sh
+tools/conformance/native.sh
+tools/conformance/check-web.sh
+tools/conformance/oracles.sh
+```
+
+The native suite rebuilds with an empty `PATH`, checks named calls and
+checked layouts, exercises the language server over pipes and rejects a
+compiler that changes across generations. The web suite runs emitted
+ECMAScript in Node. The comparison suite applies the pinned compiler's
+programs, diagnostics and protocol client to the current tools. It also
+compares the interpreter, ARM64 and MLIR on the same examples.
+
+CI runs the original reference suite independently under `target/reference`.
+That suite tests lexer layout and rejection rules, parser structure and
 error recovery, scalar type checking, affine and composed Layout evaluation
 and slicing, verified Multi-Level Intermediate Representation (MLIR) emission
 and scalar canonicalization, structural HIR table verification, contextual
@@ -34,13 +50,13 @@ are not implemented yet.
 
 ## Native differential tests
 
-For a quick check, run `cargo test --locked --test scalar_differential invariant_generated`.
-Hegel generates 100 expressions by default and checks the JIT against Rust.
+[Hegel](../../tests/oracles/scalar.rs) generates 100 expressions by default.
+For each it checks Rust, the reference JIT, the interpreter and native code.
 Set `HEGEL_TEST_CASES` for a longer run. On failure, Hegel shrinks the
 expression and prints a replay attribute. Keep the smallest failing Zop
 program as a regression test.
 
-Omit the filter to run the fixed corpus too. It requires `clang` and
+The fixed corpus requires `clang` and
 `clang++` on the path. C17 and C++20 callers each link the emitted object,
 evaluate the expression themselves, and compare both answers with Rust.
 
@@ -63,22 +79,21 @@ scalar instruction stream, upstream of MLIR. A compiler built with
 .zop/zop shadow examples/fibonacci.zop
 ```
 
-`shadow` reads the source once. It captures the interpreter's output and
-exit status, compiles the same bytes through MLIR and Cranelift, then
-compares the native program's standard output byte for byte and checks its
-status. On Apple Silicon, `zop-arm64 shadow` shares a single HIR file
-between the interpreter and ARM64 emitter. Both drivers publish the output
-only on agreement. Run them on deterministic fixtures. The reference path supports scalar arithmetic, conditionals,
+`shadow` reads the source once and shares the checked HIR between the
+interpreter and ARM64 emitter. It publishes output only after matching
+stdout, diagnostics and exit status. `test` also propagates the program's
+exit code, so a test returning 1 fails even if both executions agreed.
+Run both on deterministic fixtures. The reference path supports scalar arithmetic, conditionals,
 loops, recursion, records, distinct words, case tags, byte strings, cells,
 scoped maps and buffered writes. Its limits are one million instructions
 and 128 nested calls.
 
 For self-hosted programs, signed overflow and division by zero report
-`IntegerOverflow` or `DivideByZero` at the operator's byte offset. Both
-drivers compare the diagnostic, exit status and standard output. An agreed
+`IntegerOverflow` or `DivideByZero` at the operator's byte offset.
+The driver compares the diagnostic, exit status and standard output. An agreed
 trap prints the diagnostic once and exits with status 101. An ordinary
 return of 101 without a diagnostic is still a successful comparison.
-The freestanding Rust JIT and object APIs keep their hardware traps.
+The reference JIT and freestanding native objects use hardware traps.
 
 A disagreement, missing tool, unsupported reference operation or exhausted
 budget fails the comparison. File reads, arbitrary I/O and compiler
@@ -126,8 +141,8 @@ only its public application programming interface (API). This preserves the
 useful white-box and black-box split shared by Rust and Go without requiring a
 second package name.
 
-> **Status:** Test declarations, the test manifest, and the Zop runner are not
-> implemented. The Rust bootstrap suite remains the compiler's current harness.
+> The current `zop test file.zop` runs a single program with a `main` entry.
+> Test declarations, discovery and manifests remain open.
 
 ## Table-driven tests
 

@@ -4,9 +4,9 @@ The runtime provides services that generated machine code cannot own alone.
 It stays behind a small native application binary interface (ABI) shared by
 just-in-time (JIT) and ahead-of-time (AOT) code.
 
-> **Status:** This page defines the target runtime contract. The scalar Rust
-> bootstrap does not implement `Mem`, tensor descriptors, input/output services,
-> or the stable native ABI described here.
+> The [current Zop runtime](../../bootstrap/runtime.zop) implements scalar
+> storage, streams, files and process entry on Apple Silicon. `Mem`, tensor
+> descriptors and a stable public ABI remain targets.
 
 ## Responsibilities
 

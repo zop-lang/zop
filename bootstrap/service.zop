@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Windsor Nguyen.
+# SPDX-License-Identifier: Apache-2.0
+
+# Only the language service links this runtime. A step can retain strings
+# through one root table. Nothing from its stack survives the return.
+fn rt_copy text: str -> str
+    n = z_size text
+    data = rt_allocate n + 1
+    memcpy data, rt_address(text), n
+
+    rt_text data, n
+
+fn rt_compact saved: i64 -> i64
+    state = rt_state()
+    block = rt_word state
+    rt_store state, 0
+    rt_store state + 40, rt_pointer(rt_copy(z_option()))
+
+    # Bindings are newest first. Even a tombstone must hide older values.
+    live = z_table()
+    seen = z_table()
+    item = rt_word saved + 8
+    while item != 0
+        key = rt_string rt_word(item)
+        if z_size(z_lookup(seen, key)) == 0
+            z_put seen, key, "seen"
+            value = rt_string rt_word(item + 8)
+            if z_size(value) != 0
+                z_put live, rt_copy(key), rt_copy(value)
+
+        item = rt_word item + 16
+
+    while block != 0
+        previous = rt_word block
+        free block
+        block = previous
+
+    live
+
+fn rt_service -> i64
+    state = z_table()
+    while z_step state
+        state = rt_compact state
+
+    0
